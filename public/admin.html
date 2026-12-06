@@ -13,14 +13,35 @@
     <button id="admin-logout" type="button" class="secondary">退出登录</button>
   </header>
   <main class="admin-main">
-    <div class="admin-grid">
-      <section class="admin-panel">
-        <h2>全局 Agent</h2>
-        <form id="agent-form" class="admin-form">
-          <label>模型<select name="agent" required></select></label>
-          <button type="submit" class="primary">保存</button>
-        </form>
-      </section>
+    <div class="admin-tabs" role="tablist" aria-label="管理菜单">
+      <button id="admin-tab-settings" type="button" role="tab" aria-selected="true" aria-controls="admin-settings-panel">管理员</button>
+      <button id="admin-tab-accounts" type="button" role="tab" aria-selected="false" aria-controls="admin-accounts-panel" tabindex="-1">账号管理</button>
+      <button id="admin-tab-previews" type="button" role="tab" aria-selected="false" aria-controls="admin-previews-panel" tabindex="-1">预览管理</button>
+    </div>
+    <p id="admin-notice" class="muted" role="status"></p>
+    <p id="admin-error" class="error" role="alert"></p>
+    <section id="admin-settings-panel" role="tabpanel" aria-labelledby="admin-tab-settings" tabindex="0">
+      <div class="admin-grid">
+        <section class="admin-panel">
+          <h2>全局 Agent</h2>
+          <form id="agent-form" class="admin-form">
+            <label>模型<select name="agent" required></select></label>
+            <button type="submit" class="primary">保存</button>
+          </form>
+        </section>
+        <section class="admin-panel">
+          <h2>修改管理员密码</h2>
+          <form id="admin-password-form" class="admin-form admin-password-form">
+            <input type="text" name="username" value="admin" autocomplete="username" hidden>
+            <label>旧密码<input name="currentPassword" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
+            <label>新密码<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+            <label>确认新密码<input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+            <button type="submit" class="primary">修改密码</button>
+          </form>
+        </section>
+      </div>
+    </section>
+    <section id="admin-accounts-panel" role="tabpanel" aria-labelledby="admin-tab-accounts" tabindex="0" hidden>
       <section class="admin-panel">
         <h2>创建账号</h2>
         <form id="create-account" class="admin-form">
@@ -29,47 +50,58 @@
           <button type="submit" class="primary">创建</button>
         </form>
       </section>
-    </div>
-    <p id="admin-notice" class="muted" role="status"></p>
-    <p id="admin-error" class="error" role="alert"></p>
-    <div class="admin-grid admin-manage">
-      <section class="admin-panel">
-        <h2>所有账号</h2>
-        <div id="admin-accounts" class="nav-list"></div>
-      </section>
-      <section class="admin-panel" id="account-detail" hidden>
-        <h2 id="account-name"></h2>
+      <div class="admin-grid admin-manage">
+        <section class="admin-panel">
+          <h2>所有账号</h2>
+          <div id="admin-accounts" class="nav-list"></div>
+        </section>
+        <section class="admin-panel" id="account-detail" hidden>
+          <h2 id="account-name"></h2>
+          <div class="admin-actions">
+            <button id="rename-account" type="button" class="secondary">重命名</button>
+            <button id="reset-password" type="button" class="secondary">改密码</button>
+            <button id="delete-account" type="button" class="danger">删除账号</button>
+          </div>
+          <h3>项目列表</h3>
+          <div id="admin-projects" class="nav-list"></div>
+        </section>
+      </div>
+      <section class="admin-panel admin-project" id="project-detail" hidden>
+        <h2 id="admin-project-name"></h2>
+        <p id="admin-project-disabled" class="error" hidden></p>
         <div class="admin-actions">
-          <button id="rename-account" type="button" class="secondary">重命名</button>
-          <button id="reset-password" type="button" class="secondary">改密码</button>
-          <button id="delete-account" type="button" class="danger">删除账号</button>
+          <button id="admin-chat" type="button" class="secondary">查看聊天</button>
+          <a id="admin-zip" class="secondary">下载 ZIP</a>
+          <button id="admin-disable" type="button" class="secondary">禁用</button>
+          <button id="admin-enable" type="button" class="secondary" hidden>解除禁用</button>
+          <button id="admin-delete-project" type="button" class="danger">删除项目</button>
         </div>
-        <h3>项目列表</h3>
-        <div id="admin-projects" class="nav-list"></div>
+        <h3>预览</h3>
+        <p id="admin-preview-status" class="muted" role="status"></p>
+        <form id="admin-preview-form" class="admin-form">
+          <label>运行方式<select name="mode"><option value="static">静态页面</option><option value="command">启动 Web 服务</option></select></label>
+          <label id="admin-preview-directory">静态目录<input name="directory" maxlength="256" placeholder="留空自动查找"></label>
+          <label id="admin-preview-command" hidden>启动命令<input name="command" maxlength="1500" placeholder="例如 npm run dev"></label>
+          <button type="submit" class="primary">启动预览</button>
+        </form>
+        <div class="admin-actions">
+          <a id="admin-preview-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>打开预览</a>
+          <button id="admin-stop-preview" class="danger" type="button" hidden>停止预览</button>
+        </div>
       </section>
-    </div>
-    <section class="admin-panel admin-project" id="project-detail" hidden>
-      <h2 id="admin-project-name"></h2>
-      <p id="admin-project-disabled" class="error" hidden></p>
-      <div class="admin-actions">
-        <button id="admin-chat" type="button" class="secondary">查看聊天</button>
-        <a id="admin-zip" class="secondary">下载 ZIP</a>
-        <button id="admin-disable" type="button" class="secondary">禁用</button>
-        <button id="admin-enable" type="button" class="secondary" hidden>解除禁用</button>
-        <button id="admin-delete-project" type="button" class="danger">删除项目</button>
-      </div>
-      <h3>预览</h3>
-      <p id="admin-preview-status" class="muted" role="status"></p>
-      <form id="admin-preview-form" class="admin-form">
-        <label>运行方式<select name="mode"><option value="static">静态页面</option><option value="command">启动 Web 服务</option></select></label>
-        <label id="admin-preview-directory">静态目录<input name="directory" maxlength="256" placeholder="留空自动查找"></label>
-        <label id="admin-preview-command" hidden>启动命令<input name="command" maxlength="1500" placeholder="例如 npm run dev"></label>
-        <button type="submit" class="primary">启动预览</button>
-      </form>
-      <div class="admin-actions">
-        <a id="admin-preview-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>打开预览</a>
-        <button id="admin-stop-preview" class="danger" type="button" hidden>停止预览</button>
-      </div>
+    </section>
+    <section id="admin-previews-panel" role="tabpanel" aria-labelledby="admin-tab-previews" tabindex="0" hidden>
+      <section class="admin-panel">
+        <div class="admin-panel-header">
+          <h2>当前预览</h2>
+          <button id="admin-refresh-previews" type="button" class="text-button">刷新</button>
+        </div>
+        <div id="admin-active-previews"><p class="muted">正在读取预览…</p></div>
+      </section>
+      <section class="admin-panel admin-project">
+        <h2>可启动预览的项目</h2>
+        <div id="admin-stopped-previews"></div>
+      </section>
     </section>
   </main>
   <dialog id="admin-action-dialog" aria-labelledby="admin-action-title">

@@ -172,6 +172,12 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .admin-heading > div { display: flex; align-items: center; gap: .65rem; }
 .admin-heading h1 { font-size: 1.3rem; }
 .admin-main { max-width: 1120px; margin: 0 auto; padding: 1rem; }
+.admin-tabs { display: flex; gap: .25rem; margin-bottom: .85rem; border-bottom: 1px solid var(--border); }
+.admin-tabs > button { margin-bottom: -1px; min-height: 44px; padding: .45rem clamp(.5rem, 3vw, 1.1rem);
+  border: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0;
+  background: transparent; color: var(--muted); white-space: nowrap; }
+.admin-tabs > button:hover { background: var(--select); }
+.admin-tabs > button[aria-selected=true] { border-bottom-color: var(--accent); background: #fff; color: var(--accent-dark); font-weight: 650; }
 .admin-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 1rem; }
 .admin-panel { padding: 1.05rem; border: 1px solid var(--border); border-radius: 12px; background: #fff; min-width: 0; }
 .admin-panel h2 { font-size: 1.12rem; margin-bottom: .65rem; overflow-wrap: anywhere; }
@@ -181,10 +187,18 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .admin-form > label { flex: 1 1 9rem; margin: 0; }
 .admin-form > label > select { display: block; width: 100%; margin-top: .3rem; padding: .5rem;
   border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); }
+.admin-password-form > label { flex-basis: 100%; }
 .admin-manage, .admin-project { margin-top: .75rem; }
 .admin-project .admin-form { margin-top: .5rem; }
-#admin-notice:not(:empty), #admin-error:not(:empty) { margin-top: .55rem; }
+#admin-notice:not(:empty), #admin-error:not(:empty) { margin-bottom: .65rem; }
 #admin-error:empty { display: none; }
+.admin-panel-header, .admin-preview-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.admin-panel-header { margin-bottom: .65rem; }
+.admin-panel-header > h2, .admin-preview-row .admin-actions { margin: 0; }
+.admin-preview-row { padding: .65rem 0; border-top: 1px solid var(--border); }
+.admin-preview-row:last-child { padding-bottom: 0; }
+.admin-preview-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.admin-preview-row .muted { font-size: .875rem; }
 #admin-action-field { margin-top: .65rem; }
 .admin-chat-dialog { width: min(91vw, 720px); }
 .admin-messages { max-height: 58vh; overflow: auto; margin-bottom: .75rem; }

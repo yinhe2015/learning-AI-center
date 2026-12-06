@@ -5,7 +5,8 @@ import { constants, createReadStream, openSync, readFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import {
   db, authenticate, clearSessionCookie, login, session, verifyPassword, studentAccount, renameAccount, changePassword,
-  deleteAccount, createProject, renameProject, deleteProject, projectInfo, enabledProject, projectPath, HttpError
+  changeAdminPassword, deleteAccount, createProject, renameProject, deleteProject, projectInfo, enabledProject, projectPath,
+  HttpError
 } from './store.js';
 import { agentList, requireAgent } from './agents.js';
 import { snapshot, subscribe, startTurn, stopTurn, answerQuestion, cancelProjectTurn, shutdownTurns } from './codex.js';
@@ -50,6 +51,12 @@ const settingsListeners = new Set();
 const projectStreams = new Map();
 const getAnyProject = db.prepare('SELECT * FROM projects WHERE id = ?');
 const listProjects = db.prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY name COLLATE NOCASE');
+const listPreviewProjects = db.prepare(`
+  SELECT projects.id, projects.name, users.name AS account
+  FROM projects JOIN users ON users.id = projects.user_id
+  WHERE projects.disabled_reason IS NULL
+  ORDER BY users.name COLLATE NOCASE, projects.name COLLATE NOCASE
+`);
 const getProject = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?');
 const getProjectChat = db.prepare('SELECT * FROM chats WHERE project_id = ?');
 const createProjectChat = db.prepare(`
@@ -193,7 +200,24 @@ function previewRequest(project, action, method, res, data, hostname, rememberSe
     .then(status => json(res, 200, status));
 }
 
-async function serveAdmin(req, res, pathname, method, hostname) {
+async function serveAdmin(req, res, pathname, method, hostname, user) {
+  if (pathname === '/api/admin/password' && method === 'POST') {
+    const { currentPassword, password, confirmPassword } = await body(req);
+    if (password !== confirmPassword) throw new HttpError(400, '两次输入的新密码不一致。');
+    if (pendingAuth >= 8) throw new HttpError(429, '验证请求较多，请稍后重试。');
+    pendingAuth++;
+    try {
+      const revoked = await changeAdminPassword(user.id, currentPassword, password, () => session(req)?.id === user.id);
+      endSessions(revoked);
+      res.setHeader('Set-Cookie', login(user));
+      return json(res, 200, {});
+    } finally { pendingAuth--; }
+  }
+  if (pathname === '/api/admin/previews' && method === 'GET') {
+    return json(res, 200, { previews: listPreviewProjects.all().map(project => ({
+      ...project, ...previewStatus(project.id, hostname)
+    })) });
+  }
   if (pathname === '/api/admin/settings' && method === 'GET') {
     return json(res, 200, { agents: agentList(), defaultAgent: currentAgent() });
   }
@@ -324,7 +348,7 @@ async function serve(req, res, origins) {
     }
     if (pathname.startsWith('/api/admin/')) {
       if (user.role !== 'admin') throw new HttpError(403, '需要管理员权限。');
-      return await serveAdmin(req, res, pathname, method, hostname);
+      return await serveAdmin(req, res, pathname, method, hostname, user);
     }
     if (user.role !== 'student') throw new HttpError(403, '请在管理页面操作。');
     if (method === 'POST' && pathname === '/api/account/delete') {

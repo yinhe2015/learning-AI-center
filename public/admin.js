@@ -1,7 +1,14 @@
 const byId = id => document.getElementById(id);
-const state = { account: null, project: null, preview: null, previewBusy: null, action: null };
+const state = { account: null, project: null, preview: null, action: null };
+const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
 const agentForm = byId('agent-form');
+const passwordForm = byId('admin-password-form');
 const previewForm = byId('admin-preview-form');
+const previewsPanel = byId('admin-previews-panel');
+const previewChanges = new Set();
+let previews = null;
+let previewRequest = 0;
+let previewTimer;
 const actionDialog = byId('admin-action-dialog');
 const actionForm = byId('admin-action-form');
 
@@ -23,6 +30,7 @@ function node(tag, text, className) {
 }
 
 function report(error) {
+  byId('admin-notice').textContent = '';
   byId('admin-error').textContent = error.message;
 }
 
@@ -33,6 +41,39 @@ function notice(text) {
 
 const accountPath = id => 'admin/accounts/' + id;
 const projectPath = id => 'admin/projects/' + id;
+
+function selectTab(selected) {
+  if (selected.getAttribute('aria-selected') === 'true') return;
+  notice('');
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.setAttribute('aria-selected', active);
+    tab.tabIndex = active ? 0 : -1;
+    byId(tab.getAttribute('aria-controls')).hidden = !active;
+  }
+  clearInterval(previewTimer);
+  if (!previewsPanel.hidden) {
+    refreshPreviews();
+    previewTimer = setInterval(refreshPreviews, 5000);
+  }
+}
+
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener('click', () => selectTab(tab));
+  tab.addEventListener('keydown', event => {
+    let next;
+    switch (event.key) {
+      case 'ArrowLeft': next = (index + tabs.length - 1) % tabs.length; break;
+      case 'ArrowRight': next = (index + 1) % tabs.length; break;
+      case 'Home': next = 0; break;
+      case 'End': next = tabs.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    tabs[next].focus();
+    selectTab(tabs[next]);
+  });
+}
 
 function item(label, selected, action) {
   const control = node('button', label, 'nav-item');
@@ -106,7 +147,7 @@ function renderProject() {
   byId('admin-enable').hidden = !disabled;
   const running = state.preview?.status === 'running';
   const starting = state.preview?.status === 'starting';
-  const busy = state.previewBusy === project.id;
+  const busy = previewChanges.has(project.id);
   previewForm.hidden = disabled || running || starting;
   previewForm.querySelector('button').disabled = busy || !state.preview;
   const isCommand = previewForm.elements.mode.value === 'command';
@@ -124,18 +165,71 @@ function renderProject() {
     running ? '预览正在运行。' : starting ? '预览正在启动。' : '预览未启动。';
 }
 
-async function previewAction(action, data) {
-  const project = state.project;
-  if (!project || state.previewBusy) return;
-  state.previewBusy = project.id;
+function renderPreviews() {
+  if (!previews) return;
+  const active = [];
+  const stopped = [];
+  for (const preview of previews) {
+    const running = preview.status === 'running';
+    const starting = preview.status === 'starting';
+    const inProgress = running || starting;
+    const busy = previewChanges.has(preview.id);
+    const status = busy ? '正在处理…' : running ? '运行中 · 端口 ' + preview.port : starting ? '启动中' : '未启动';
+    const row = node('div', '', 'admin-preview-row');
+    const details = node('div', '');
+    details.append(node('strong', preview.name), node('p', preview.account + ' · ' + status, 'muted'));
+    const actions = node('div', '', 'admin-actions');
+    if (running) {
+      const link = node('a', '打开预览', 'secondary');
+      link.href = preview.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      actions.append(link);
+    }
+    const button = node('button', inProgress ? '关闭预览' : '启动预览', inProgress ? 'danger' : 'secondary');
+    button.type = 'button';
+    button.disabled = busy;
+    button.addEventListener('click', () => void previewAction(preview.id, inProgress ? 'preview/stop' : 'preview', {}));
+    actions.append(button);
+    row.append(details, actions);
+    (inProgress ? active : stopped).push(row);
+  }
+  byId('admin-active-previews').replaceChildren(...(active.length ? active : [node('p', '当前没有运行中的预览。', 'muted')]));
+  byId('admin-stopped-previews').replaceChildren(...(stopped.length ? stopped : [node('p', '暂无可启动的项目。', 'muted')]));
+}
+
+async function loadPreviews() {
+  const request = ++previewRequest;
+  const { previews: updated } = await api('admin/previews');
+  if (request !== previewRequest || JSON.stringify(updated) === JSON.stringify(previews)) return;
+  previews = updated;
+  renderPreviews();
+}
+
+function refreshPreviews() {
+  void loadPreviews().catch(report);
+}
+
+byId('admin-refresh-previews').addEventListener('click', refreshPreviews);
+
+async function previewAction(id, action, data) {
+  if (!id || previewChanges.has(id)) return;
+  previewChanges.add(id);
   renderProject();
+  renderPreviews();
   try {
-    const preview = await api(projectPath(project.id) + '/' + action, data);
-    if (state.project === project) state.preview = preview;
+    const preview = await api(projectPath(id) + '/' + action, data);
+    if (state.project?.id === id) state.preview = preview;
+    if (previews) {
+      previews = previews.map(item => item.id === id ? { id, name: item.name, account: item.account, ...preview } : item);
+    }
+    notice(preview.status === 'running' ? '预览已启动。' : '预览已关闭。');
   } catch (error) { report(error); }
   finally {
-    state.previewBusy = null;
+    previewChanges.delete(id);
     renderProject();
+    renderPreviews();
+    if (!previewsPanel.hidden) refreshPreviews();
   }
 }
 
@@ -236,10 +330,28 @@ previewForm.elements.mode.addEventListener('change', renderProject);
 previewForm.addEventListener('submit', event => {
   event.preventDefault();
   const isCommand = previewForm.elements.mode.value === 'command';
-  void previewAction('preview', isCommand ? { command: previewForm.elements.command.value }
+  void previewAction(state.project?.id, 'preview', isCommand ? { command: previewForm.elements.command.value }
     : { directory: previewForm.elements.directory.value });
 });
-byId('admin-stop-preview').addEventListener('click', () => void previewAction('preview/stop', {}));
+byId('admin-stop-preview').addEventListener('click', () => void previewAction(state.project?.id, 'preview/stop', {}));
+
+passwordForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const { currentPassword, password, confirmPassword } = passwordForm.elements;
+  if (password.value !== confirmPassword.value) {
+    report(new Error('两次输入的新密码不一致。'));
+    confirmPassword.focus();
+    return;
+  }
+  const button = passwordForm.querySelector('button');
+  button.disabled = true;
+  try {
+    await api('admin/password', { currentPassword: currentPassword.value, password: password.value, confirmPassword: confirmPassword.value });
+    passwordForm.reset();
+    notice('管理员密码已修改。');
+  } catch (error) { report(error); }
+  finally { button.disabled = false; }
+});
 
 agentForm.addEventListener('submit', async event => {
   event.preventDefault();

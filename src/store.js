@@ -90,6 +90,7 @@ const derive = promisify(scrypt);
 const digest = token => createHash('sha256').update(token).digest('hex');
 const dummySalt = randomBytes(16).toString('hex');
 const expiry = 7 * 24 * 60 * 60 * 1000;
+const passwordCredentials = db.prepare('SELECT salt, password FROM users WHERE id = ? AND role = ?');
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -154,15 +155,16 @@ export async function authenticate(name, password, register) {
   return { id: latest.id, name: latest.name, role: latest.role };
 }
 
-export async function verifyPassword(id, password) {
+export async function verifyPassword(id, password, role = 'student') {
   validatePassword(password);
-  const user = db.prepare("SELECT salt, password FROM users WHERE id = ? AND role = 'student'").get(id);
+  const user = passwordCredentials.get(id, role);
   const candidate = await derive(password, user?.salt ?? dummySalt, 64);
   if (!user || !timingSafeEqual(candidate, Buffer.from(user.password, 'hex'))) {
     throw new HttpError(403, '当前密码不正确。');
   }
-  const current = db.prepare("SELECT salt, password FROM users WHERE id = ? AND role = 'student'").get(id);
+  const current = passwordCredentials.get(id, role);
   if (current?.salt !== user.salt || current?.password !== user.password) throw new HttpError(409, '账号已变更，请重新登录。');
+  return user;
 }
 
 export function studentAccount(id) {
@@ -181,13 +183,17 @@ export function renameAccount(id, value) {
   return { id, name };
 }
 
-export async function changePassword(id, password) {
-  const { salt, key } = await passwordRecord(password);
-  studentAccount(id);
+function replacePassword(id, role, { salt, key }, { previous, verifySession } = {}) {
   db.exec('BEGIN');
   try {
+    if (verifySession && !verifySession()) throw new HttpError(401, '请重新登录。');
+    const current = passwordCredentials.get(id, role);
+    if (!current) throw new HttpError(404, '账号不存在。');
+    if (previous && (current.salt !== previous.salt || current.password !== previous.password)) {
+      throw new HttpError(409, '账号已变更，请重新登录。');
+    }
     const revoked = db.prepare('SELECT hash FROM sessions WHERE user_id = ?').all(id);
-    db.prepare("UPDATE users SET salt = ?, password = ? WHERE id = ? AND role = 'student'").run(salt, key, id);
+    db.prepare('UPDATE users SET salt = ?, password = ? WHERE id = ? AND role = ?').run(salt, key, id, role);
     db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
     db.exec('COMMIT');
     return revoked;
@@ -195,6 +201,15 @@ export async function changePassword(id, password) {
     db.exec('ROLLBACK');
     throw error;
   }
+}
+
+export async function changePassword(id, password) {
+  return replacePassword(id, 'student', await passwordRecord(password));
+}
+
+export async function changeAdminPassword(id, currentPassword, password, verifySession) {
+  const previous = await verifyPassword(id, currentPassword, 'admin');
+  return replacePassword(id, 'admin', await passwordRecord(password), { previous, verifySession });
 }
 
 function sessionCookie(token, maxAge) {
