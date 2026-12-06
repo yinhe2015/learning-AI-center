@@ -36,6 +36,15 @@ db.exec(`
     project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
     command TEXT NOT NULL, directory TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS project_print_permissions (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))
+  );
+  CREATE TABLE IF NOT EXISTS print_jobs (
+    request_id TEXT PRIMARY KEY, user_id TEXT NOT NULL, project_id TEXT NOT NULL,
+    user_name TEXT NOT NULL, project_name TEXT NOT NULL, file_path TEXT NOT NULL,
+    printer TEXT NOT NULL, created_at INTEGER NOT NULL, cups_job TEXT
+  );
   CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
     thread_id TEXT, updated INTEGER NOT NULL
@@ -55,6 +64,9 @@ if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name ===
 }
 if (!db.prepare('PRAGMA table_info(projects)').all().some(column => column.name === 'disabled_reason')) {
   db.exec('ALTER TABLE projects ADD COLUMN disabled_reason TEXT');
+}
+if (!db.prepare('PRAGMA table_info(project_print_permissions)').all().some(column => column.name === 'enabled')) {
+  db.exec('ALTER TABLE project_print_permissions ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))');
 }
 
 if (!db.prepare('PRAGMA table_info(chats)').all().some(column => column.name === 'agent')) {
@@ -260,7 +272,7 @@ export function createProject(userId, name) {
     db.exec('ROLLBACK');
     throw error;
   }
-  return { id, name };
+  return projectInfo({ id, name });
 }
 
 function projectName(value) {
@@ -279,8 +291,17 @@ export function renameProject(project, value) {
   return { ...project, name };
 }
 
+const getPrintPermission = db.prepare('SELECT enabled FROM project_print_permissions WHERE project_id = ?');
+const setPrintPermission = db.prepare(`
+  INSERT INTO project_print_permissions (project_id, enabled) VALUES (?, ?)
+  ON CONFLICT(project_id) DO UPDATE SET enabled = excluded.enabled
+`);
+export const printAllowed = projectId => getPrintPermission.get(projectId)?.enabled !== 0;
+export const setPrintAllowed = (projectId, enabled) => setPrintPermission.run(projectId, enabled ? 1 : 0);
+
 export function projectInfo(project) {
-  return { id: project.id, name: project.name, disabledReason: project.disabled_reason ?? null };
+  return { id: project.id, name: project.name, disabledReason: project.disabled_reason ?? null,
+    printEnabled: Boolean(process.env.WORKBENCH_PRINT_PRINTER?.trim() && printAllowed(project.id)) };
 }
 
 export function enabledProject(id) {

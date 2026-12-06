@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import {
   db, authenticate, clearSessionCookie, login, session, verifyPassword, studentAccount, renameAccount, changePassword,
   changeAdminPassword, deleteAccount, createProject, renameProject, deleteProject, projectInfo, enabledProject, projectPath,
-  HttpError
+  setPrintAllowed, HttpError
 } from './store.js';
 import { agentList, requireAgent } from './agents.js';
 import { snapshot, subscribe, startTurn, stopTurn, answerQuestion, cancelProjectTurn, shutdownTurns } from './codex.js';
@@ -14,7 +14,8 @@ import { projectFiles } from './files.js';
 import { cancelProjectDownloads, sendProjectZip } from './project-download.js';
 import { prepareLan } from './lan.js';
 import { createUpload, getUpload, listUploads, turnUploads } from './uploads.js';
-import { previewSettings, previewStatus, shutdownPreviews, startPreview, stopPreview } from './preview.js';
+import { activePreviewIds, previewSettings, previewStatus, shutdownPreviews, startPreview, stopPreview } from './preview.js';
+import { printer, printHistory, requirePrinting, submitPrint } from './printing.js';
 
 if (!['darwin', 'linux'].includes(process.platform)) throw new Error('本服务支持 Linux 和 macOS。');
 const port = Number(process.env.PORT || 8765);
@@ -42,6 +43,8 @@ const assets = new Map([
   ['/style.css', ['style.css', 'text/css']],
   ['/preview', ['preview.html', 'text/html']],
   ['/preview-launch.js', ['preview-launch.js', 'text/javascript']],
+  ['/print', ['print.html', 'text/html']],
+  ['/print.js', ['print.js', 'text/javascript']],
   ['/admin', ['admin.html', 'text/html']],
   ['/admin.js', ['admin.js', 'text/javascript']]
 ].map(([route, [file, type]]) => [route, { type, data: readFileSync(new URL(`../public/${file}`, import.meta.url)) }]));
@@ -51,11 +54,17 @@ const settingsListeners = new Set();
 const projectStreams = new Map();
 const getAnyProject = db.prepare('SELECT * FROM projects WHERE id = ?');
 const listProjects = db.prepare('SELECT * FROM projects WHERE user_id = ? ORDER BY name COLLATE NOCASE');
-const listPreviewProjects = db.prepare(`
+const previewProjects = `
   SELECT projects.id, projects.name, users.name AS account
   FROM projects JOIN users ON users.id = projects.user_id
   WHERE projects.disabled_reason IS NULL
-  ORDER BY users.name COLLATE NOCASE, projects.name COLLATE NOCASE
+`;
+const previewOrder = 'ORDER BY users.name COLLATE NOCASE, projects.name COLLATE NOCASE';
+const listPreviewProjects = db.prepare(`${previewProjects} ${previewOrder}`);
+const listActivePreviewProjects = db.prepare(`
+  ${previewProjects}
+  AND projects.id IN (SELECT value FROM json_each(?))
+  ${previewOrder}
 `);
 const getProject = db.prepare('SELECT * FROM projects WHERE id = ? AND user_id = ?');
 const getProjectChat = db.prepare('SELECT * FROM chats WHERE project_id = ?');
@@ -188,7 +197,8 @@ const confirm = data => {
   if (data.confirm !== true) throw new HttpError(400, '请先确认此操作。');
 };
 
-function previewRequest(project, action, method, res, data, hostname, rememberSettings = false) {
+function previewRequest(project, action, method, res, data, origin, rememberSettings = false) {
+  const hostname = new URL(origin).hostname;
   if (action === 'preview' && method === 'GET') {
     return json(res, 200, project.disabled_reason === null
       ? { ...previewStatus(project.id, hostname), settings: previewSettings(project.id) }
@@ -196,11 +206,11 @@ function previewRequest(project, action, method, res, data, hostname, rememberSe
   }
   if (method !== 'POST') throw new HttpError(405, '请求方式无效。');
   if (action === 'preview/stop') return json(res, 200, stopPreview(project.id));
-  return startPreview(enabledProject(project.id), data, lan, hostname, rememberSettings)
+  return startPreview(enabledProject(project.id), data, lan, origin, rememberSettings)
     .then(status => json(res, 200, status));
 }
 
-async function serveAdmin(req, res, pathname, method, hostname, user) {
+async function serveAdmin(req, res, pathname, method, origin, user) {
   if (pathname === '/api/admin/password' && method === 'POST') {
     const { currentPassword, password, confirmPassword } = await body(req);
     if (password !== confirmPassword) throw new HttpError(400, '两次输入的新密码不一致。');
@@ -213,11 +223,20 @@ async function serveAdmin(req, res, pathname, method, hostname, user) {
       return json(res, 200, {});
     } finally { pendingAuth--; }
   }
-  if (pathname === '/api/admin/previews' && method === 'GET') {
-    return json(res, 200, { previews: listPreviewProjects.all().map(project => ({
+  if (method === 'GET' && ['/api/admin/previews', '/api/admin/previews/active'].includes(pathname)) {
+    const hostname = new URL(origin).hostname;
+    const projects = pathname.endsWith('/active')
+      ? listActivePreviewProjects.all(JSON.stringify(activePreviewIds()))
+      : listPreviewProjects.all();
+    return json(res, 200, { previews: projects.map(project => ({
       ...project, ...previewStatus(project.id, hostname)
     })) });
   }
+  if (pathname === '/api/admin/previews/stop' && method === 'POST') {
+    await body(req);
+    return json(res, 200, { stopped: shutdownPreviews() });
+  }
+  if (pathname === '/api/admin/print-jobs' && method === 'GET') return json(res, 200, printHistory());
   if (pathname === '/api/admin/settings' && method === 'GET') {
     return json(res, 200, { agents: agentList(), defaultAgent: currentAgent() });
   }
@@ -256,13 +275,23 @@ async function serveAdmin(req, res, pathname, method, hostname, user) {
     removeUser(id, true);
     return json(res, 200, {});
   }
-  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|delete|disable|enable|preview(?:\/stop)?)$/);
+  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|delete|disable|enable|printing|preview(?:\/stop)?)$/);
   if (match) {
     const [, id, action] = match;
     const data = method === 'POST' ? await body(req) : null;
     const project = getAnyProject.get(id);
     if (!project) throw new HttpError(404, '项目不存在。');
-    if (action.startsWith('preview')) return previewRequest(project, action, method, res, data, hostname);
+    if (action.startsWith('preview')) return previewRequest(project, action, method, res, data, origin);
+    if (method === 'POST' && action === 'printing') {
+      if (typeof data.enabled !== 'boolean') throw new HttpError(400, '请选择是否开启打印。');
+      if (data.enabled) {
+        if (!printer) throw new HttpError(503, '工作台还没有配置教室打印机。');
+        enabledProject(id);
+      }
+      setPrintAllowed(id, data.enabled);
+      notifyProject(project);
+      return json(res, 200, projectInfo(project));
+    }
     if (method === 'GET' && action === 'messages') {
       const chat = getProjectChat.get(id);
       return json(res, 200, { messages: chat ? snapshot(chat.id).messages : [] });
@@ -302,7 +331,6 @@ async function serve(req, res, origins) {
     }
     const { pathname, searchParams } = new URL(req.url, origin);
     const method = req.method;
-    const hostname = origins === remoteOrigins ? new URL(origin).hostname : null;
     if ((req.headers.origin && req.headers.origin !== origin) ||
         (method !== 'GET' && (method !== 'POST' || req.headers.origin !== origin))) {
       throw new HttpError(403, '请求来源无效。');
@@ -348,7 +376,7 @@ async function serve(req, res, origins) {
     }
     if (pathname.startsWith('/api/admin/')) {
       if (user.role !== 'admin') throw new HttpError(403, '需要管理员权限。');
-      return await serveAdmin(req, res, pathname, method, hostname, user);
+      return await serveAdmin(req, res, pathname, method, origin, user);
     }
     if (user.role !== 'student') throw new HttpError(403, '请在管理页面操作。');
     if (method === 'POST' && pathname === '/api/account/delete') {
@@ -371,12 +399,22 @@ async function serve(req, res, origins) {
       }
       return json(res, 201, createProject(user.id, (await body(req)).name));
     }
-    const projectMatch = pathname.match(/^\/api\/projects\/([a-f0-9-]+)\/(events|turn|stop|rename|delete|zip|answers(?:\/([a-f0-9-]+))|files|file|preview(?:\/stop)?|uploads(?:\/([a-f0-9-]+))?)$/);
+    const projectMatch = pathname.match(/^\/api\/projects\/([a-f0-9-]+)\/(events|turn|stop|rename|delete|zip|print|answers(?:\/([a-f0-9-]+))|files|file|preview(?:\/stop)?|uploads(?:\/([a-f0-9-]+))?)$/);
     if (projectMatch) {
       const [, id, action, questionId, uploadId] = projectMatch;
       const project = getProject.get(id, user.id);
       if (!project) throw new HttpError(404, '项目不存在。');
       enabledProject(id);
+      if (action === 'print') {
+        if (method === 'GET') {
+          return json(res, 200, { name: requirePrinting(project).name, printer });
+        }
+        if (method !== 'POST') throw new HttpError(405, '请求方式无效。');
+        const data = await body(req);
+        const verifySession = () => session(req)?.id === user.id;
+        if (!verifySession()) throw new HttpError(401, '请重新登录。');
+        return json(res, 200, await submitPrint(user, project, data, verifySession));
+      }
       if (method === 'GET' && action === 'zip') return await sendProjectZip(res, project);
       if (method === 'POST' && ['rename', 'delete'].includes(action)) {
         const data = await body(req);
@@ -392,7 +430,7 @@ async function serve(req, res, origins) {
       }
       if (action.startsWith('preview')) {
         const data = method === 'POST' ? await body(req) : null;
-        return await previewRequest(enabledProject(id), action, method, res, data, hostname, true);
+        return await previewRequest(enabledProject(id), action, method, res, data, origin, true);
       }
       if (uploadId) {
         if (method !== 'GET') throw new HttpError(405, '此地址用于读取项目资料。');

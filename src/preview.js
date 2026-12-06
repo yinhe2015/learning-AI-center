@@ -59,6 +59,15 @@ function gateway(run) {
   const handler = (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!run.origins.has(req.headers.host)) return res.writeHead(404).end();
+    if (req.method === 'GET' && req.url.split('?')[0] === '/__workbench_print') {
+      const url = new URL(req.url, run.origins.get(req.headers.host));
+      const destination = new URL('/print', run.workbenchOrigin);
+      if (run.lan) destination.hostname = new URL(run.origins.get(req.headers.host)).hostname;
+      destination.searchParams.set('project', run.id);
+      if (url.searchParams.has('file')) destination.searchParams.set('file', url.searchParams.get('file'));
+      res.writeHead(303, { Location: destination.href, 'Referrer-Policy': 'no-referrer' }).end();
+      return;
+    }
     if (!run.lan && req.url === '/__workbench_open/' + run.token && req.method === 'GET') {
       res.writeHead(303, {
         Location: '/',
@@ -156,6 +165,10 @@ export function previewStatus(projectId, hostname) {
   return { status: 'running', port: run.port, url: run.lan ? origin + '/' : origin + '/__workbench_open/' + run.token, shareable: Boolean(run.lan) };
 }
 
+export function activePreviewIds() {
+  return [...active.keys()];
+}
+
 function previewPorts(lan) {
   if (!lan) return [0, 0];
   const range = (process.env.WORKBENCH_PREVIEW_PORTS || '49152-49215').match(/^(\d{1,5})-(\d{1,5})$/);
@@ -227,7 +240,8 @@ function linuxPreview(cwd, scratch, command, directory, environment) {
   };
 }
 
-export async function startPreview(project, settings, lan, hostname, rememberSettings) {
+export async function startPreview(project, settings, lan, workbenchOrigin, rememberSettings) {
+  const hostname = new URL(workbenchOrigin).hostname;
   const existing = active.get(project.id);
   if (existing) {
     await existing.starting;
@@ -259,7 +273,7 @@ export async function startPreview(project, settings, lan, hostname, rememberSet
   const worker = spawn(launch.executable, launch.args, { cwd, env: launch.env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const tag = randomBytes(8).toString('hex');
   const run = {
-    id: project.id, worker, socket, scratch, lan, tag, token: randomBytes(32).toString('hex'),
+    id: project.id, worker, socket, scratch, lan, tag, workbenchOrigin, token: randomBytes(32).toString('hex'),
     origins: new Map(), cookieName: 'wb_preview',
     appCookiePrefix: `wb-app-${tag}-`, log: '', ready: false
   };
@@ -302,5 +316,7 @@ export function stopPreview(projectId) {
 }
 
 export function shutdownPreviews() {
+  const count = active.size;
   for (const run of active.values()) stop(run);
+  return count;
 }

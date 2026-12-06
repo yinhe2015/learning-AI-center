@@ -1,12 +1,16 @@
 const byId = id => document.getElementById(id);
-const state = { account: null, project: null, preview: null, action: null };
+const state = { account: null, project: null, preview: null, action: null, printer: null };
 const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
 const agentForm = byId('agent-form');
 const passwordForm = byId('admin-password-form');
 const previewForm = byId('admin-preview-form');
 const previewsPanel = byId('admin-previews-panel');
+const stoppedProjects = byId('admin-stopped-projects');
+const stopAllPreviewsButton = byId('admin-stop-all-previews');
 const previewChanges = new Set();
 let previews = null;
+let stoppedProjectsLoaded = false;
+let stoppingAllPreviews = false;
 let previewRequest = 0;
 let previewTimer;
 const actionDialog = byId('admin-action-dialog');
@@ -56,6 +60,7 @@ function selectTab(selected) {
     refreshPreviews();
     previewTimer = setInterval(refreshPreviews, 5000);
   }
+  if (selected.id === 'admin-tab-print') void loadPrintHistory().catch(report);
 }
 
 for (const [index, tab] of tabs.entries()) {
@@ -145,9 +150,12 @@ function renderProject() {
   byId('admin-zip').href = '/api/' + projectPath(project.id) + '/zip';
   byId('admin-disable').hidden = disabled;
   byId('admin-enable').hidden = !disabled;
+  const printPermission = byId('admin-print-permission');
+  printPermission.hidden = !state.printer || disabled;
+  printPermission.textContent = project.printEnabled ? '关闭教室打印' : '开启教室打印';
   const running = state.preview?.status === 'running';
   const starting = state.preview?.status === 'starting';
-  const busy = previewChanges.has(project.id);
+  const busy = stoppingAllPreviews || previewChanges.has(project.id);
   previewForm.hidden = disabled || running || starting;
   previewForm.querySelector('button').disabled = busy || !state.preview;
   const isCommand = previewForm.elements.mode.value === 'command';
@@ -165,6 +173,35 @@ function renderProject() {
     running ? '预览正在运行。' : starting ? '预览正在启动。' : '预览未启动。';
 }
 
+async function loadPrintHistory() {
+  const { printer, jobs } = await api('admin/print-jobs');
+  state.printer = printer;
+  byId('admin-printer').textContent = printer ? '当前队列 ' + printer : '主机未配置教室打印机。';
+  const list = byId('admin-print-jobs');
+  byId('admin-no-print-jobs').hidden = jobs.length > 0;
+  list.hidden = jobs.length === 0;
+  list.replaceChildren(...jobs.map(job => node('li', [
+    new Date(job.createdAt).toLocaleString(), job.user, job.project, job.file,
+    job.job ? '已提交 ' + job.job : '提交状态未确认'
+  ].join(' · '))));
+  renderProject();
+}
+
+byId('admin-refresh-print').addEventListener('click', () => void loadPrintHistory().catch(report));
+byId('admin-print-permission').addEventListener('click', async event => {
+  const project = state.project;
+  if (!project) return;
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const updated = await api(projectPath(project.id) + '/printing', { enabled: !project.printEnabled });
+    Object.assign(project, updated);
+    renderProject();
+    notice(updated.printEnabled ? '该项目已开启教室打印。' : '该项目已关闭教室打印。');
+  } catch (error) { report(error); }
+  finally { button.disabled = false; }
+});
+
 function renderPreviews() {
   if (!previews) return;
   const active = [];
@@ -173,7 +210,7 @@ function renderPreviews() {
     const running = preview.status === 'running';
     const starting = preview.status === 'starting';
     const inProgress = running || starting;
-    const busy = previewChanges.has(preview.id);
+    const busy = stoppingAllPreviews || previewChanges.has(preview.id);
     const status = busy ? '正在处理…' : running ? '运行中 · 端口 ' + preview.port : starting ? '启动中' : '未启动';
     const row = node('div', '', 'admin-preview-row');
     const details = node('div', '');
@@ -194,15 +231,21 @@ function renderPreviews() {
     row.append(details, actions);
     (inProgress ? active : stopped).push(row);
   }
+  stopAllPreviewsButton.disabled = stoppingAllPreviews || active.length === 0;
   byId('admin-active-previews').replaceChildren(...(active.length ? active : [node('p', '当前没有运行中的预览。', 'muted')]));
-  byId('admin-stopped-previews').replaceChildren(...(stopped.length ? stopped : [node('p', '暂无可启动的项目。', 'muted')]));
+  if (stoppedProjects.open && stoppedProjectsLoaded) {
+    byId('admin-stopped-previews').replaceChildren(...(stopped.length ? stopped : [node('p', '暂无可启动的项目。', 'muted')]));
+  }
 }
 
 async function loadPreviews() {
+  const includeStopped = stoppedProjects.open;
   const request = ++previewRequest;
-  const { previews: updated } = await api('admin/previews');
-  if (request !== previewRequest || JSON.stringify(updated) === JSON.stringify(previews)) return;
+  const { previews: updated } = await api(includeStopped ? 'admin/previews' : 'admin/previews/active');
+  if (request !== previewRequest || includeStopped !== stoppedProjects.open) return;
+  if (includeStopped === stoppedProjectsLoaded && JSON.stringify(updated) === JSON.stringify(previews)) return;
   previews = updated;
+  stoppedProjectsLoaded = includeStopped;
   renderPreviews();
 }
 
@@ -211,9 +254,35 @@ function refreshPreviews() {
 }
 
 byId('admin-refresh-previews').addEventListener('click', refreshPreviews);
+stoppedProjects.addEventListener('toggle', () => {
+  stoppedProjectsLoaded = false;
+  if (stoppedProjects.open) {
+    byId('admin-stopped-previews').replaceChildren(node('p', '正在读取项目…', 'muted'));
+    if (!previewsPanel.hidden) refreshPreviews();
+  }
+});
+stopAllPreviewsButton.addEventListener('click', async () => {
+  if (stoppingAllPreviews) return;
+  stoppingAllPreviews = true;
+  renderProject();
+  renderPreviews();
+  try {
+    const { stopped } = await api('admin/previews/stop', {});
+    if (state.preview?.status === 'running' || state.preview?.status === 'starting') {
+      state.preview = { status: 'stopped' };
+    }
+    notice(stopped ? '已关闭 ' + stopped + ' 个预览。' : '当前没有运行中的预览。');
+    await loadPreviews();
+  } catch (error) { report(error); }
+  finally {
+    stoppingAllPreviews = false;
+    renderProject();
+    renderPreviews();
+  }
+});
 
 async function previewAction(id, action, data) {
-  if (!id || previewChanges.has(id)) return;
+  if (!id || stoppingAllPreviews || previewChanges.has(id)) return;
   previewChanges.add(id);
   renderProject();
   renderPreviews();
@@ -387,5 +456,5 @@ try {
     return option;
   }));
   agentForm.elements.agent.value = defaultAgent;
-  await loadAccounts();
+  await Promise.all([loadAccounts(), loadPrintHistory()]);
 } catch (error) { report(error); }

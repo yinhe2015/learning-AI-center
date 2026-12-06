@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>打印到教室 · AI 工作台</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/print.js"></script>
+</head>
+<body>
+  <main class="auth-page">
+    <section class="auth-card" aria-labelledby="print-title">
+      <div class="brand-mark" aria-hidden="true">›_</div>
+      <h1 id="print-title">打印到教室</h1>
+      <p class="muted" id="print-project"></p>
+      <form id="print-form" hidden>
+        <label>项目内的 PDF 文件<input name="file" placeholder="例如 menu.pdf" maxlength="2048" required></label>
+        <p class="muted">确认后将提交一份到教室打印机。</p>
+        <button type="submit" class="primary wide">确认打印</button>
+      </form>
+      <p id="print-error" class="error" role="alert"></p>
+      <p id="print-status" role="status"></p>
+      <a class="text-button" href="/">返回工作台</a>
+    </section>
+  </main>
+</body>
+</html>

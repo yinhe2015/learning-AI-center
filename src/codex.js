@@ -3,11 +3,13 @@ import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
-import { chmodSync, copyFileSync, existsSync, lstatSync, renameSync, statSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { launchAgent, requireAgent } from './agents.js';
 import { codexHome, db, HttpError, projectPath, root, uploadFolder } from './store.js';
 
 const executable = process.env.WORKBENCH_CODEX || 'codex';
+const classroomPrintSkill = readFileSync(new URL('../skills/classroom-print/SKILL.md', import.meta.url), 'utf8');
+const classroomPrintRequest = /\bclas{2,3}room-print\b|教室打印|打印到教室|(?:AI\s*Center|工作台|主机)\s*(?:的\s*)?打印机|classroom\s+print(?:ing|er)?/i;
 const linux = process.platform === 'linux';
 const path = linux
   ? [dirname(process.execPath), '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'].join(':')
@@ -301,7 +303,14 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
     SELECT role, substr(text, 1, 2000) AS text FROM messages
     WHERE chat_id = ? AND role IN ('user', 'assistant') ORDER BY id DESC LIMIT 8
   `).all(chat.id).reverse();
-  const input = history.length ? `当前项目此前的消息（供参考）：\n${JSON.stringify(history)}\n\n用户本轮请求：\n${content}` : content;
+  const request = history.length ? `当前项目此前的消息（供参考）：\n${JSON.stringify(history)}\n\n用户本轮请求：\n${content}` : content;
+  const input = classroomPrintRequest.test(message)
+    ? [
+        'AI Center 已为本轮加载教室打印技能 classroom-print。下面是完整的技能说明，请直接应用到本轮请求。',
+        classroomPrintSkill.trim(),
+        `<project-request>\n${request}\n</project-request>`
+      ].join('\n\n')
+    : request;
   const agent = requireAgent(id);
   const run = { id: chat.id, projectId: project.id, agent: id, drafts: new Map(), questions: new Map(), activity: '正在连接 ' + agent.label };
   if (id === 'codex') {
@@ -320,7 +329,8 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
   if (id !== 'codex') {
     try {
       run.worker = launchAgent({
-        agent, chat: { ...chat, thread_id: thread }, directory, plan, prompt: '请只在当前项目工作目录内检查和修改文件。\n\n' + input,
+        agent, chat: { ...chat, thread_id: thread }, directory, plan,
+        prompt: '请只在当前项目工作目录内检查和修改文件。\n\n' + input,
         onProgress({ activity, text, reset }) {
           if (runs.get(run.id) !== run) return;
           run.activity = activity;
@@ -359,7 +369,7 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
       await run.worker.initialize();
       const params = {
         cwd: directory, runtimeWorkspaceRoots: [directory], approvalPolicy: 'never', permissions: profile,
-        developerInstructions: 'Treat the current working directory as the only project root. Use only this project’s files and this conversation’s context. Empty sandbox-protection directories such as .git and .aws can be placeholders and are not evidence of an existing project. Project commands in this workbench cannot bind TCP ports. When the user wants to open a project website, point them to the project’s 项目预览 button, which starts a managed preview and shows its URL. Give them the static output directory or the exact foreground Node startup command. Do not claim the project is reachable until a preview has been started by the workbench.'
+        developerInstructions: 'Treat the current working directory as the only project root. Use only this project’s files and this conversation’s context. Empty sandbox-protection directories such as .git and .aws can be placeholders and are not evidence of an existing project. Project commands in this workbench cannot bind TCP ports. When the user wants to open a project website, point them to the project’s 项目预览 button, which starts a managed preview and shows its URL. Give them the static output directory or the exact foreground Node startup command. Do not claim the project is reachable until a preview has been started by the workbench. When the workbench provides a skill in the current turn, apply the supplied instructions to the project request.'
       };
       const info = thread
         ? await run.worker.call('thread/resume', { ...params, threadId: thread, excludeTurns: true })

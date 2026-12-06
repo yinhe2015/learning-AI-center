@@ -55,6 +55,7 @@ input:not([type=checkbox]):not([type=radio]), textarea { display: block; width: 
 #projects { flex: 1; }
 .project-tools { display: flex; flex-wrap: wrap; gap: .2rem; padding: .25rem 0; font-size: .8rem; }
 .project-tools button { white-space: nowrap; min-height: 32px; }
+.project-tools a { text-decoration: none; min-height: 32px; }
 .project-tools button[aria-expanded=true] { color: var(--accent-dark); background: var(--select); }
 .nav-item { border: 0; background: transparent; border-radius: 7px; padding: .46rem .6rem; text-align: left; color: var(--ink); width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .9rem; }
 .nav-item:hover { background: #eaf0fa; }
@@ -92,6 +93,7 @@ input:not([type=checkbox]):not([type=radio]), textarea { display: block; width: 
 #message { border: 0; resize: vertical; min-height: 63px; max-height: 30vh; padding: .35rem .4rem; margin: 0; }
 #message:focus-visible { outline: none; }
 .composer-footer { display: flex; align-items: center; gap: .55rem; min-width: 0; }
+#classroom-print-skill { white-space: nowrap; font-size: .85rem; color: var(--accent-dark); }
 .attached-files { display: flex; flex-wrap: wrap; gap: .35rem; }
 .attachment-chip { display: inline-flex; align-items: center; gap: .2rem; min-width: 0; max-width: 100%; padding-left: .5rem; border-radius: 7px; background: var(--select); font-size: .875rem; }
 .attachment-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -133,6 +135,10 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .preview-launch #launch-status { white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-launch #launch-return { display: inline-block; color: var(--accent-dark); }
 .preview-launch #launch-retry { margin-top: .75rem; }
+#print-form { margin-top: .9rem; }
+#print-form button { margin-top: .85rem; }
+#print-status:not(:empty) { margin-bottom: .65rem; }
+#admin-print-jobs { overflow-wrap: anywhere; }
 .preview-share { margin-top: .7rem; }
 .preview-share > div { display: flex; align-items: center; gap: .4rem; margin-top: .3rem; }
 #preview-address { margin-top: 0; min-width: 0; }
@@ -194,7 +200,9 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 #admin-error:empty { display: none; }
 .admin-panel-header, .admin-preview-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
 .admin-panel-header { margin-bottom: .65rem; }
-.admin-panel-header > h2, .admin-preview-row .admin-actions { margin: 0; }
+.admin-panel-header > h2, .admin-panel-header > .admin-actions, .admin-preview-row .admin-actions { margin: 0; }
+.admin-panel > summary { cursor: pointer; font-size: 1.12rem; font-weight: 650; }
+.admin-panel[open] > summary { margin-bottom: .65rem; }
 .admin-preview-row { padding: .65rem 0; border-top: 1px solid var(--border); }
 .admin-preview-row:last-child { padding-bottom: 0; }
 .admin-preview-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -207,4 +215,7 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 @media (max-width: 740px) {
   .admin-grid { grid-template-columns: minmax(0, 1fr); }
   .project-actions { flex-wrap: wrap; justify-content: flex-end; }
+}
+@media (max-width: 420px) {
+  .admin-tabs > button { flex: 1; padding-inline: .2rem; font-size: .875rem; }
 }

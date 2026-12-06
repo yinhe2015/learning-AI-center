@@ -135,6 +135,11 @@ function renderLists() {
   previewLink.hidden = !accessible;
   if (accessible) previewLink.href = '/preview?project=' + state.project.id;
   else previewLink.removeAttribute('href');
+  const printLink = byId('print-project-link');
+  printLink.hidden = !accessible || !state.project.printEnabled;
+  byId('classroom-print-skill').hidden = printLink.hidden;
+  if (!printLink.hidden) printLink.href = '/print?project=' + state.project.id;
+  else printLink.removeAttribute('href');
   byId('project-name').textContent = state.project?.name || '工作区';
 }
 
@@ -241,6 +246,7 @@ function renderConversation() {
   const connected = state.stream?.readyState === EventSource.OPEN;
   byId('send').disabled = blocked || !agent.available || !connected || !snapshot || snapshot.active || state.sending || uploading || (!message.value.trim() && !state.attachments.length);
   byId('attach-files').disabled = !agent.available || uploading || state.sending;
+  byId('classroom-print-skill').disabled = !agent.available || state.sending;
   message.disabled = !agent.available;
   byId('plan').disabled = !agent.available;
   byId('upload-files').disabled = uploading;
@@ -698,6 +704,17 @@ projectForm.addEventListener('submit', async event => {
   } finally { button.disabled = false; }
 });
 message.addEventListener('input', renderConversation);
+byId('classroom-print-skill').addEventListener('click', () => {
+  const prefix = '用教室打印技能';
+  if (!message.value.trim()) {
+    message.value = prefix + '，把本项目的打印按钮接到教室打印机，打印当前页面显示的内容。';
+  } else if (!message.value.startsWith(prefix) && prefix.length + 2 + message.value.length <= message.maxLength) {
+    message.value = prefix + '。\n' + message.value;
+  }
+  message.focus();
+  message.setSelectionRange(message.value.length, message.value.length);
+  renderConversation();
+});
 message.addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.isComposing || !(event.metaKey || event.ctrlKey) || byId('send').disabled) return;
   event.preventDefault();

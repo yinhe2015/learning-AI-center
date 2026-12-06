@@ -33,6 +33,7 @@
         <button id="manage-project" type="button" class="text-button">项目管理</button>
         <button id="files-toggle" type="button" class="text-button" aria-controls="files" aria-expanded="false">项目文件</button>
         <button id="preview-settings" type="button" class="text-button">预览设置</button>
+        <a id="print-project-link" class="text-button" target="_blank" rel="noopener" hidden>教室打印</a>
       </div>
       <div class="account"><span id="avatar" class="avatar" aria-hidden="true"></span><span id="username"></span><button id="open-account" type="button" class="text-button">账号</button><button id="logout" type="button" class="text-button">退出</button></div>
     </aside>
@@ -68,6 +69,7 @@
               <textarea id="message" rows="3" maxlength="24000" placeholder="给 Agent 发消息"></textarea>
               <div class="composer-footer">
                 <button id="attach-files" class="secondary" type="button">添加附件</button>
+                <button id="classroom-print-skill" class="text-button" type="button" hidden>教室打印技能</button>
                 <input id="chat-file-input" type="file" multiple hidden>
                 <div class="plan-control">
                   <label class="plan-option"><input type="checkbox" id="plan" aria-describedby="plan-help"> 规划模式</label>

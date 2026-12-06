@@ -92,6 +92,10 @@ flowchart TD
 
 项目 ZIP 由独立的沙盒进程生成。归档包含项目文件和上传附件，跳过符号链接与沙盒内部目录。项目或账号删除前，工作台先停止对应任务和预览，再将项目目录暂存并清理数据库中的记录。普通用户注销另需提交密码和确认，名下已有禁用项目时由管理员处理。
 
+## 教室打印
+
+主机配置打印队列后，项目默认开启教室打印，管理员可单独关闭。项目预览的「打印菜单」等链接可以带项目内的 PDF 路径进入工作台确认页。工作台校验登录账户、项目归属和打印权限。学生确认后，服务在沙盒内读取并检查项目 PDF，再由主机把一份交给指定 CUPS 队列。工作台记录提交者、项目、文件和队列任务号，并使用同一个请求编号避免重试时重复提交。
+
 ## 主要入口
 
 | 浏览器操作 | 对应接口 |
@@ -101,6 +105,7 @@ flowchart TD
 | 执行或停止一轮任务 | `POST /api/projects/<项目 ID>/turn`、`POST /api/projects/<项目 ID>/stop` |
 | 查看项目文件、管理附件 | `/api/projects/<项目 ID>/files`、`/api/projects/<项目 ID>/file`、`/api/projects/<项目 ID>/uploads` |
 | 查询、启动或停止预览 | `/api/projects/<项目 ID>/preview`、`/api/projects/<项目 ID>/preview/stop` |
+| 请求教室打印与管理权限 | `/api/projects/<项目 ID>/print`、`POST /api/admin/projects/<项目 ID>/printing` |
 | 保存全局 Agent、接收配置变化 | `POST /api/admin/settings`、`GET /api/settings/events` |
 
 部署、登录二维码和环境变量见 [README](README.md)。验收用例见 [项目需求与验收](prompt.txt)。
