@@ -4,9 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { constants, createReadStream, openSync, readFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import {
-  db, authenticate, clearSessionCookie, login, session, verifyPassword, studentAccount, renameAccount, changePassword,
-  changeAdminPassword, deleteAccount, createProject, renameProject, deleteProject, projectInfo, enabledProject, projectPath,
-  setPrintAllowed, HttpError
+  db, authenticate, replaceSessionCookies, revokeBrowserSessions, login, session, verifyPassword, studentAccount,
+  renameAccount, changePassword, changeAdminPassword, accountPrompt, setAccountPrompt, deleteAccount, createProject,
+  renameProject, deleteProject, projectInfo, enabledProject, projectPath, setPrintAllowed, HttpError
 } from './store.js';
 import { agentList, requireAgent } from './agents.js';
 import { snapshot, subscribe, startTurn, stopTurn, answerQuestion, cancelProjectTurn, shutdownTurns } from './codex.js';
@@ -40,6 +40,7 @@ const styles = "default-src 'self'; style-src 'self'; script-src 'self'; object-
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
+  ['/browser-session.js', ['browser-session.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
   ['/preview', ['preview.html', 'text/html']],
   ['/preview-launch.js', ['preview-launch.js', 'text/javascript']],
@@ -160,6 +161,12 @@ function notifyProject(project, deleted = false) {
   }
 }
 
+function renameProjectAndNotify(project, name) {
+  const renamed = renameProject(project, name);
+  notifyProject(renamed);
+  return projectInfo(renamed);
+}
+
 function haltProject(id) {
   stopPreview(id);
   cancelProjectDownloads(id);
@@ -193,9 +200,24 @@ function removeProject(project) {
   notifyProject(project, true);
 }
 
-const confirm = data => {
-  if (data.confirm !== true) throw new HttpError(400, '请先确认此操作。');
+const confirmDeletion = data => {
+  if (data.confirm !== true || data.confirmAgain !== true) throw new HttpError(400, '请完成两次删除确认。');
 };
+
+function confirmedPassword({ password, confirmPassword }) {
+  if (typeof confirmPassword !== 'string' || password !== confirmPassword) {
+    throw new HttpError(400, '两次输入的密码不一致。');
+  }
+  return password;
+}
+
+async function serveAccountPrompt(req, res, method, id, user) {
+  if (method === 'GET') return json(res, 200, { prompt: accountPrompt(id) });
+  if (method !== 'POST') throw new HttpError(405, '请求方式无效。');
+  const { prompt } = await body(req);
+  if (session(req)?.hash !== user.hash) throw new HttpError(401, '请重新登录。');
+  return json(res, 200, { prompt: setAccountPrompt(id, prompt) });
+}
 
 function previewRequest(project, action, method, res, data, origin, rememberSettings = false) {
   const hostname = new URL(origin).hostname;
@@ -212,14 +234,14 @@ function previewRequest(project, action, method, res, data, origin, rememberSett
 
 async function serveAdmin(req, res, pathname, method, origin, user) {
   if (pathname === '/api/admin/password' && method === 'POST') {
-    const { currentPassword, password, confirmPassword } = await body(req);
-    if (password !== confirmPassword) throw new HttpError(400, '两次输入的新密码不一致。');
+    const data = await body(req);
+    const password = confirmedPassword(data);
     if (pendingAuth >= 8) throw new HttpError(429, '验证请求较多，请稍后重试。');
     pendingAuth++;
     try {
-      const revoked = await changeAdminPassword(user.id, currentPassword, password, () => session(req)?.id === user.id);
+      const revoked = await changeAdminPassword(user.id, data.currentPassword, password, () => session(req)?.id === user.id);
       endSessions(revoked);
-      res.setHeader('Set-Cookie', login(user));
+      res.setHeader('Set-Cookie', replaceSessionCookies(login(user)));
       return json(res, 200, {});
     } finally { pendingAuth--; }
   }
@@ -259,23 +281,24 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
     const account = await authenticate(name, password, true);
     return json(res, 201, { id: account.id, name: account.name });
   }
-  const accountMatch = pathname.match(/^\/api\/admin\/accounts\/([a-f0-9-]+)\/(projects|rename|password|delete)$/);
+  const accountMatch = pathname.match(/^\/api\/admin\/accounts\/([a-f0-9-]+)\/(projects|rename|password|delete|prompt)$/);
   if (accountMatch) {
     const [, id, action] = accountMatch;
     studentAccount(id);
+    if (action === 'prompt') return serveAccountPrompt(req, res, method, id, user);
     if (method === 'GET' && action === 'projects') return json(res, 200, { projects: listProjects.all(id).map(projectInfo) });
     if (method !== 'POST' || action === 'projects') throw new HttpError(405, '请求方式无效。');
     const data = await body(req);
     if (action === 'rename') return json(res, 200, renameAccount(id, data.name));
     if (action === 'password') {
-      endSessions(await changePassword(id, data.password));
+      endSessions(await changePassword(id, confirmedPassword(data)));
       return json(res, 200, {});
     }
-    confirm(data);
+    confirmDeletion(data);
     removeUser(id, true);
     return json(res, 200, {});
   }
-  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|delete|disable|enable|printing|preview(?:\/stop)?)$/);
+  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|rename|delete|disable|enable|printing|preview(?:\/stop)?)$/);
   if (match) {
     const [, id, action] = match;
     const data = method === 'POST' ? await body(req) : null;
@@ -297,8 +320,9 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
       return json(res, 200, { messages: chat ? snapshot(chat.id).messages : [] });
     }
     if (method === 'GET' && action === 'zip') return sendProjectZip(res, project);
+    if (method === 'POST' && action === 'rename') return json(res, 200, renameProjectAndNotify(project, data.name));
     if (method === 'POST' && action === 'delete') {
-      confirm(data);
+      confirmDeletion(data);
       removeProject(project);
       return json(res, 200, {});
     }
@@ -337,7 +361,8 @@ async function serve(req, res, origins) {
     }
     const user = session(req);
     if (method === 'GET' && assets.has(pathname)) {
-      if ((pathname === '/admin' || pathname === '/admin.js') && user?.role !== 'admin') {
+      if (pathname === '/admin' && user?.role !== 'admin') return res.writeHead(303, { Location: '/' }).end();
+      if (pathname === '/admin.js' && user?.role !== 'admin') {
         throw new HttpError(404, '找不到该页面。');
       }
       if (pathname === '/' && user?.role === 'admin') return res.writeHead(303, { Location: '/admin' }).end();
@@ -354,26 +379,24 @@ async function serve(req, res, origins) {
     }
     if (method === 'POST' && ['/api/register', '/api/login'].includes(pathname)) {
       const data = await body(req);
+      const register = pathname === '/api/register';
+      const password = register ? confirmedPassword(data) : data.password;
       if (pendingAuth >= 8) throw new HttpError(429, '登录请求较多，请稍后重试。');
       pendingAuth++;
       try {
-        const account = await authenticate(data.name, data.password, pathname === '/api/register');
-        if (user) {
-          db.prepare('DELETE FROM sessions WHERE hash = ?').run(user.hash);
-          for (const stream of streams.get(user.hash) || []) stream.end();
-        }
-        res.setHeader('Set-Cookie', login(account));
+        const account = await authenticate(data.name, password, register);
+        endSessions(revokeBrowserSessions(req));
+        res.setHeader('Set-Cookie', replaceSessionCookies(login(account)));
         return json(res, 200, { user: publicUser(account) });
       } finally { pendingAuth--; }
     }
-    if (!user) throw new HttpError(401, '请先登录。');
-
     if (method === 'POST' && pathname === '/api/logout') {
-      db.prepare('DELETE FROM sessions WHERE hash = ?').run(user.hash);
-      for (const stream of streams.get(user.hash) || []) stream.end();
-      res.setHeader('Set-Cookie', clearSessionCookie());
+      endSessions(revokeBrowserSessions(req));
+      res.setHeader('Set-Cookie', replaceSessionCookies());
       return json(res, 200, {});
     }
+    if (!user) throw new HttpError(401, '请先登录。');
+    if (pathname === '/api/account/prompt') return await serveAccountPrompt(req, res, method, user.id, user);
     if (pathname.startsWith('/api/admin/')) {
       if (user.role !== 'admin') throw new HttpError(403, '需要管理员权限。');
       return await serveAdmin(req, res, pathname, method, origin, user);
@@ -381,13 +404,13 @@ async function serve(req, res, origins) {
     if (user.role !== 'student') throw new HttpError(403, '请在管理页面操作。');
     if (method === 'POST' && pathname === '/api/account/delete') {
       const data = await body(req);
-      confirm(data);
+      confirmDeletion(data);
       if (pendingAuth >= 8) throw new HttpError(429, '验证请求较多，请稍后重试。');
       pendingAuth++;
       try { await verifyPassword(user.id, data.password); } finally { pendingAuth--; }
       if (session(req)?.id !== user.id) throw new HttpError(401, '请重新登录。');
       removeUser(user.id, false);
-      res.setHeader('Set-Cookie', clearSessionCookie());
+      res.setHeader('Set-Cookie', replaceSessionCookies());
       return json(res, 200, {});
     }
     if (method === 'GET' && pathname === '/api/settings/events') return eventStream(req, res, user, null);
@@ -420,11 +443,9 @@ async function serve(req, res, origins) {
         const data = await body(req);
         const current = enabledProject(id);
         if (action === 'rename') {
-          const renamed = renameProject(current, data.name);
-          notifyProject(renamed);
-          return json(res, 200, projectInfo(renamed));
+          return json(res, 200, renameProjectAndNotify(current, data.name));
         }
-        confirm(data);
+        confirmDeletion(data);
         removeProject(current);
         return json(res, 200, {});
       }

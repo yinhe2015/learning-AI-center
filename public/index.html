@@ -16,6 +16,7 @@
       <form id="auth-form">
         <label>用户名<input name="name" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none"></label>
         <label>密码<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
+        <label id="auth-confirm-password" hidden>确认密码<input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password" disabled></label>
         <p class="error" id="auth-error" role="alert"></p>
         <button class="primary wide" id="auth-submit" type="submit">登录</button>
       </form>
@@ -41,7 +42,7 @@
     <section class="main-panel" aria-label="工作区">
       <header class="topbar">
         <div class="context"><span id="project-name" class="muted">工作区</span><span id="chat-agent" class="muted"></span></div>
-        <a id="preview-project" class="primary" target="_blank" rel="noopener noreferrer" hidden>项目预览<span class="sr-only">（在新标签页打开）</span></a>
+        <button id="preview-project" type="button" class="primary" aria-haspopup="dialog" aria-controls="preview-dialog" hidden>项目预览</button>
       </header>
       <div id="workspace-grid" class="workspace-grid">
         <section class="conversation" aria-label="Agent 对话">
@@ -105,17 +106,26 @@
   </main>
 
   <dialog id="account-dialog" aria-labelledby="account-dialog-title">
-    <form id="account-form">
-      <h2 id="account-dialog-title">注销账号</h2>
-      <p class="muted">注销后，你的账号、项目文件和消息会从工作台删除。</p>
-      <label>当前密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
-      <label class="plan-option"><input name="confirm" type="checkbox" required>确认注销账号</label>
-      <p id="account-error" class="error" role="alert"></p>
+    <h2 id="account-dialog-title">账号设置</h2>
+    <form id="account-prompt-form">
+      <label>附加提示词<textarea name="prompt" rows="5" maxlength="8000" disabled></textarea></label>
+      <p id="account-prompt-status" class="muted" role="status"></p>
+      <p id="account-prompt-error" class="error" role="alert"></p>
       <div class="dialog-actions">
-        <button id="close-account" class="secondary" type="button">取消</button>
-        <button class="danger" type="submit">注销账号</button>
+        <button id="close-account" class="secondary" type="button">关闭</button>
+        <button class="primary" type="submit" disabled>保存提示词</button>
       </div>
     </form>
+    <details id="account-delete-options">
+      <summary>注销账号</summary>
+      <form id="account-form">
+        <p class="muted">注销后，你的账号、项目文件和消息会从工作台删除。</p>
+        <label>当前密码<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+        <label class="plan-option"><input name="confirm" type="checkbox" required>确认注销账号</label>
+        <p id="account-error" class="error" role="alert"></p>
+        <div class="dialog-actions"><button class="danger" type="submit">注销账号</button></div>
+      </form>
+    </details>
   </dialog>
   <dialog id="project-manage-dialog" aria-labelledby="project-manage-title">
     <form id="project-manage-form">
@@ -145,9 +155,9 @@
     <a id="login-qr-address" class="qr-address"></a>
     <div class="dialog-actions"><button id="close-qr" class="secondary" type="button">关闭</button></div>
   </dialog>
-  <dialog id="preview-dialog">
+  <dialog id="preview-dialog" aria-labelledby="preview-dialog-title">
     <form id="preview-form">
-      <h2>预览设置</h2>
+      <h2 id="preview-dialog-title">预览设置</h2>
       <p class="muted">局域网模式下，可把运行中的预览链接分享给同学。</p>
       <div id="preview-options">
         <label>启动方式

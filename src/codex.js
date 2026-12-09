@@ -1,15 +1,24 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { chmodSync, copyFileSync, existsSync, lstatSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { launchAgent, requireAgent } from './agents.js';
-import { codexHome, db, HttpError, projectPath, root, uploadFolder } from './store.js';
+import { accountPrompt, codexHome, db, HttpError, projectPath, root, uploadFolder } from './store.js';
 
 const executable = process.env.WORKBENCH_CODEX || 'codex';
 const classroomPrintSkill = readFileSync(new URL('../skills/classroom-print/SKILL.md', import.meta.url), 'utf8');
 const classroomPrintRequest = /\bclas{2,3}room-print\b|教室打印|打印到教室|(?:AI\s*Center|工作台|主机)\s*(?:的\s*)?打印机|classroom\s+print(?:ing|er)?/i;
+const websiteInstructions = '新建静态网页时，把入口 index.html 直接放在当前项目根目录。不要将网页放在 site/ 等额外子目录中，因为默认预览找不到这些目录里的网页入口。框架项目请遵循框架的目录约定，并告知用户静态构建目录或前台启动命令。';
+const projectInstructions = [
+  'Treat the current working directory as the only project root. Use only this project’s files and this conversation’s context.',
+  'Empty sandbox-protection directories such as .git and .aws can be placeholders and are not evidence of an existing project.',
+  websiteInstructions,
+  'Project commands in this workbench cannot bind TCP ports. When the user wants to open a project website, point them to the project’s 项目预览 button, where they can configure, start, and open a managed preview.',
+  'Give them the static output directory or the exact foreground Node startup command. Do not claim the project is reachable until a preview has been started by the workbench.',
+  'When the workbench provides a skill in the current turn, apply the supplied instructions to the project request.'
+].join('\n');
 const linux = process.platform === 'linux';
 const path = linux
   ? [dirname(process.execPath), '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'].join(':')
@@ -182,7 +191,13 @@ const runs = new Map();
 const listeners = new Map();
 const addMessage = db.prepare('INSERT INTO messages (chat_id, role, text, agent) VALUES (?, ?, ?, ?)');
 const updateChat = db.prepare('UPDATE chats SET updated = ? WHERE id = ?');
-const updateThread = db.prepare('UPDATE chats SET thread_id = ?, agent = ? WHERE id = ?');
+const updateThread = db.prepare('UPDATE chats SET thread_id = ?, agent = ?, additional_prompt_md5 = ? WHERE id = ?');
+
+function rememberThread(run, threadId) {
+  if (run.savedThreadId === threadId) return;
+  updateThread.run(threadId, run.agent, run.additionalPromptMd5, run.id);
+  run.savedThreadId = threadId;
+}
 
 export function snapshot(chatId) {
   const run = runs.get(chatId);
@@ -253,6 +268,7 @@ function handleEvent(run, event) {
   switch (method) {
     case 'turn/started':
       run.turnId = turn.id;
+      rememberThread(run, threadId);
       break;
     case 'item/agentMessage/delta':
     case 'item/plan/delta':
@@ -290,13 +306,19 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
     throw new HttpError(400, '请输入消息或添加附件，消息最多 24,000 个字符。');
   }
   const message = prompt.trim() || '请查看这些附件。';
+  const thread = chat.agent === id ? chat.thread_id : null;
+  const additionalPrompt = accountPrompt(project.user_id);
+  const additionalPromptMd5 = additionalPrompt ? createHash('md5').update(additionalPrompt).digest('hex') : null;
+  const promptChanged = chat.additional_prompt_md5 !== additionalPromptMd5;
+  const suffix = additionalPrompt && (promptChanged || !thread) ? additionalPrompt
+    : !additionalPrompt && promptChanged && thread ? '此前的账号附加提示词已清空，从本轮起不再适用。' : '';
+  const userInput = suffix ? `${message}\n${suffix}` : message;
   const attachmentNames = attachments.map(attachment => attachment.name);
   const paths = attachments.map(attachment => attachment.relative);
-  const content = attachments.length ? `${message}\n\n本轮附件的项目相对路径为：\n${paths.map(path => `- ${JSON.stringify(path)}`).join('\n')}` : message;
+  const content = attachments.length ? `${userInput}\n\n本轮附件的项目相对路径为：\n${paths.map(path => `- ${JSON.stringify(path)}`).join('\n')}` : userInput;
   const stored = attachments.length ? `${prompt.trim()}\n\n附件：${attachmentNames.join('、')}`.trim() : message;
 
   const directory = projectPath(project);
-  const thread = chat.agent === id ? chat.thread_id : null;
   // A vendor thread only belongs to one agent. Bring across recent messages from this chat
   // when starting a replacement without sending native session IDs to the other provider.
   const history = thread ? [] : db.prepare(`
@@ -312,7 +334,8 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
       ].join('\n\n')
     : request;
   const agent = requireAgent(id);
-  const run = { id: chat.id, projectId: project.id, agent: id, drafts: new Map(), questions: new Map(), activity: '正在连接 ' + agent.label };
+  const run = { id: chat.id, projectId: project.id, agent: id, additionalPromptMd5,
+    drafts: new Map(), questions: new Map(), activity: '正在连接 ' + agent.label };
   if (id === 'codex') {
     run.worker = new CodexProcess(directory, event => handleEvent(run, event), () => finish(run, '本机 Codex 已断开，可以发送新消息继续。'));
   }
@@ -330,7 +353,7 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
     try {
       run.worker = launchAgent({
         agent, chat: { ...chat, thread_id: thread }, directory, plan,
-        prompt: '请只在当前项目工作目录内检查和修改文件。\n\n' + input,
+        prompt: '请只在当前项目工作目录内检查和修改文件。\n' + websiteInstructions + '\n\n' + input,
         onProgress({ activity, text, reset }) {
           if (runs.get(run.id) !== run) return;
           run.activity = activity;
@@ -351,7 +374,7 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
             return finish(run, agent.label + '：' + message);
           }
           if (typeof result.thread === 'string' && /^session-[a-f0-9-]{36}$/.test(result.thread)) {
-            updateThread.run(result.thread, id, chat.id);
+            rememberThread(run, result.thread);
           }
           saveReply(run, 'reply', result.text);
           finish(run);
@@ -369,7 +392,7 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
       await run.worker.initialize();
       const params = {
         cwd: directory, runtimeWorkspaceRoots: [directory], approvalPolicy: 'never', permissions: profile,
-        developerInstructions: 'Treat the current working directory as the only project root. Use only this project’s files and this conversation’s context. Empty sandbox-protection directories such as .git and .aws can be placeholders and are not evidence of an existing project. Project commands in this workbench cannot bind TCP ports. When the user wants to open a project website, point them to the project’s 项目预览 button, which starts a managed preview and shows its URL. Give them the static output directory or the exact foreground Node startup command. Do not claim the project is reachable until a preview has been started by the workbench. When the workbench provides a skill in the current turn, apply the supplied instructions to the project request.'
+        developerInstructions: projectInstructions
       };
       const info = thread
         ? await run.worker.call('thread/resume', { ...params, threadId: thread, excludeTurns: true })
@@ -393,7 +416,7 @@ export function startTurn(chat, project, id, prompt, plan, attachments = []) {
         }
       });
       if (runs.get(run.id) !== run) return;
-      updateThread.run(run.threadId, id, chat.id);
+      rememberThread(run, run.threadId);
       run.turnId = result.turn.id;
       publish(run.id);
       run.turnTimer = setTimeout(() => finish(run, '本轮运行超时，请发送新消息继续。'), 60 * 60 * 1000);

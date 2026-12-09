@@ -10,18 +10,21 @@
 <body class="admin-page">
   <header class="admin-heading">
     <div><span class="brand-mark" aria-hidden="true">›_</span><h1>工作台管理</h1></div>
-    <button id="admin-logout" type="button" class="secondary">退出登录</button>
+    <div class="admin-header-tools">
+      <button id="admin-logout" type="button" class="secondary">退出登录</button>
+      <p id="admin-logout-feedback" class="operation-feedback muted" role="status"></p>
+    </div>
   </header>
   <main class="admin-main">
     <div class="admin-tabs" role="tablist" aria-label="管理菜单">
-      <button id="admin-tab-settings" type="button" role="tab" aria-selected="true" aria-controls="admin-settings-panel">管理员</button>
+      <button id="admin-tab-settings" type="button" role="tab" aria-selected="true" aria-controls="admin-settings-panel">主页</button>
       <button id="admin-tab-accounts" type="button" role="tab" aria-selected="false" aria-controls="admin-accounts-panel" tabindex="-1">账号管理</button>
       <button id="admin-tab-previews" type="button" role="tab" aria-selected="false" aria-controls="admin-previews-panel" tabindex="-1">预览管理</button>
       <button id="admin-tab-print" type="button" role="tab" aria-selected="false" aria-controls="admin-print-panel" tabindex="-1">打印记录</button>
     </div>
-    <p id="admin-notice" class="muted" role="status"></p>
-    <p id="admin-error" class="error" role="alert"></p>
     <section id="admin-settings-panel" role="tabpanel" aria-labelledby="admin-tab-settings" tabindex="0">
+      <button id="admin-login-qr" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-qr-dialog" hidden>打开登录二维码</button>
+      <p id="admin-qr-feedback" class="operation-feedback muted" role="status"></p>
       <div class="admin-grid">
         <section class="admin-panel">
           <h2>全局 Agent</h2>
@@ -29,9 +32,10 @@
             <label>模型<select name="agent" required></select></label>
             <button type="submit" class="primary">保存</button>
           </form>
+          <p id="admin-agent-feedback" class="operation-feedback muted" role="status"></p>
         </section>
         <section class="admin-panel">
-          <h2>修改管理员密码</h2>
+          <h2>管理员账号</h2>
           <form id="admin-password-form" class="admin-form admin-password-form">
             <input type="text" name="username" value="admin" autocomplete="username" hidden>
             <label>旧密码<input name="currentPassword" type="password" required minlength="8" maxlength="128" autocomplete="current-password"></label>
@@ -39,6 +43,11 @@
             <label>确认新密码<input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
             <button type="submit" class="primary">修改密码</button>
           </form>
+          <p id="admin-password-feedback" class="operation-feedback muted" role="status"></p>
+          <div class="admin-actions">
+            <button id="admin-own-prompt" type="button" class="secondary">附加提示词</button>
+          </div>
+          <p id="admin-own-prompt-feedback" class="operation-feedback muted" role="status"></p>
         </section>
       </div>
     </section>
@@ -50,20 +59,25 @@
           <label>初始密码<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
           <button type="submit" class="primary">创建</button>
         </form>
+        <p id="admin-create-feedback" class="operation-feedback muted" role="status"></p>
       </section>
       <div class="admin-grid admin-manage">
         <section class="admin-panel">
           <h2>所有账号</h2>
+          <p id="admin-account-list-feedback" class="operation-feedback muted" role="status"></p>
           <div id="admin-accounts" class="nav-list"></div>
         </section>
         <section class="admin-panel" id="account-detail" hidden>
           <h2 id="account-name"></h2>
           <div class="admin-actions">
             <button id="rename-account" type="button" class="secondary">重命名</button>
-            <button id="reset-password" type="button" class="secondary">改密码</button>
+            <button id="reset-password" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-reset-password-dialog">改密码</button>
+            <button id="admin-edit-prompt" type="button" class="secondary">附加提示词</button>
             <button id="delete-account" type="button" class="danger">删除账号</button>
           </div>
+          <p id="admin-account-feedback" class="operation-feedback muted" role="status"></p>
           <h3>项目列表</h3>
+          <p id="admin-project-list-feedback" class="operation-feedback muted" role="status"></p>
           <div id="admin-projects" class="nav-list"></div>
         </section>
       </div>
@@ -71,6 +85,7 @@
         <h2 id="admin-project-name"></h2>
         <p id="admin-project-disabled" class="error" hidden></p>
         <div class="admin-actions">
+          <button id="admin-rename-project" type="button" class="secondary">重命名</button>
           <button id="admin-chat" type="button" class="secondary">查看聊天</button>
           <a id="admin-zip" class="secondary">下载 ZIP</a>
           <button id="admin-disable" type="button" class="secondary">禁用</button>
@@ -78,6 +93,7 @@
           <button id="admin-print-permission" type="button" class="secondary" hidden>开启教室打印</button>
           <button id="admin-delete-project" type="button" class="danger">删除项目</button>
         </div>
+        <p id="admin-project-feedback" class="operation-feedback muted" role="status"></p>
         <h3>预览</h3>
         <p id="admin-preview-status" class="muted" role="status"></p>
         <form id="admin-preview-form" class="admin-form">
@@ -90,6 +106,7 @@
           <a id="admin-preview-link" class="secondary" target="_blank" rel="noopener noreferrer" hidden>打开预览</a>
           <button id="admin-stop-preview" class="danger" type="button" hidden>停止预览</button>
         </div>
+        <p id="admin-project-preview-feedback" class="operation-feedback muted" role="status"></p>
       </section>
     </section>
     <section id="admin-previews-panel" role="tabpanel" aria-labelledby="admin-tab-previews" tabindex="0" hidden>
@@ -101,10 +118,12 @@
             <button id="admin-stop-all-previews" type="button" class="danger" disabled>一键关闭全部预览</button>
           </div>
         </div>
+        <p id="admin-current-previews-feedback" class="operation-feedback muted" role="status"></p>
         <div id="admin-active-previews"><p class="muted">正在读取预览…</p></div>
       </section>
       <details id="admin-stopped-projects" class="admin-panel admin-project">
         <summary>可启动预览的项目</summary>
+        <p id="admin-launch-feedback" class="operation-feedback muted" role="status"></p>
         <div id="admin-stopped-previews"><p class="muted">正在读取项目…</p></div>
       </details>
     </section>
@@ -114,12 +133,37 @@
           <h2>教室打印记录</h2>
           <button id="admin-refresh-print" type="button" class="text-button">刷新</button>
         </div>
+        <p id="admin-print-feedback" class="operation-feedback muted" role="status"></p>
         <p id="admin-printer" class="muted"></p>
         <p id="admin-no-print-jobs" class="muted" hidden>暂无打印记录。</p>
         <ul id="admin-print-jobs" hidden></ul>
       </section>
     </section>
   </main>
+  <dialog id="admin-qr-dialog" aria-labelledby="admin-qr-title">
+    <h2 id="admin-qr-title">扫码登录 AI 工作台</h2>
+    <p class="muted">连接同一局域网后，用手机相机扫码。</p>
+    <img id="admin-qr-image" class="login-qr-image" width="260" height="260" alt="AI 工作台登录二维码">
+    <a id="admin-qr-address" class="qr-address"></a>
+    <form method="dialog" class="dialog-actions"><button type="submit" class="secondary">关闭</button></form>
+  </dialog>
+  <dialog id="admin-preview-dialog" aria-labelledby="admin-preview-dialog-title">
+    <form id="admin-preview-launch-form">
+      <h2 id="admin-preview-dialog-title">启动预览</h2>
+      <p id="admin-preview-launch-project" class="muted"></p>
+      <fieldset class="admin-form preview-launch-options" disabled>
+        <legend class="sr-only">预览启动设置</legend>
+        <label>运行方式<select name="mode"><option value="static">静态页面</option><option value="command">启动 Web 服务</option></select></label>
+        <label>静态目录<input name="directory" maxlength="256" placeholder="留空自动查找"></label>
+        <label hidden>运行命令<input name="command" maxlength="1500" placeholder="例如 npm run dev"></label>
+      </fieldset>
+      <p id="admin-preview-launch-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="admin-preview-launch-close" class="secondary" type="button">关闭</button>
+        <button type="submit" class="primary" disabled>启动预览</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="admin-action-dialog" aria-labelledby="admin-action-title">
     <form id="admin-action-form">
       <h2 id="admin-action-title"></h2>
@@ -127,8 +171,34 @@
       <label id="admin-action-field"><span id="admin-action-label"></span><input name="value" maxlength="500"></label>
       <p id="admin-action-error" class="error" role="alert"></p>
       <div class="dialog-actions">
+        <button id="admin-delete-final" type="submit" class="danger" hidden>确认删除</button>
         <button id="admin-action-close" type="button" class="secondary">取消</button>
         <button id="admin-action-submit" type="submit" class="primary">确认</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="admin-reset-password-dialog" aria-labelledby="admin-reset-password-title">
+    <form id="admin-reset-password-form" method="post">
+      <h2 id="admin-reset-password-title">修改用户密码</h2>
+      <p id="admin-reset-password-account" class="muted"></p>
+      <label>新密码<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+      <label>确认新密码<input name="confirmPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+      <p id="admin-reset-password-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="admin-reset-password-close" type="button" class="secondary">取消</button>
+        <button type="submit" class="primary">修改密码</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="admin-prompt-dialog" aria-labelledby="admin-prompt-title">
+    <form id="admin-prompt-form">
+      <h2 id="admin-prompt-title">附加提示词</h2>
+      <p id="admin-prompt-account" class="muted"></p>
+      <label>提示词<textarea name="prompt" rows="6" maxlength="8000" disabled></textarea></label>
+      <p id="admin-prompt-error" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="admin-prompt-close" type="button" class="secondary">取消</button>
+        <button type="submit" class="primary" disabled>保存</button>
       </div>
     </form>
   </dialog>

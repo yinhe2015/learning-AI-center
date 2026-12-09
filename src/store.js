@@ -20,7 +20,8 @@ export const db = new DatabaseSync(join(root, 'workbench.sqlite'));
 db.exec(`
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, password TEXT NOT NULL
+    id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, salt TEXT NOT NULL, password TEXT NOT NULL,
+    additional_prompt TEXT NOT NULL DEFAULT ''
   );
   CREATE TABLE IF NOT EXISTS workbench_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1), agent TEXT NOT NULL
@@ -47,7 +48,7 @@ db.exec(`
   );
   CREATE TABLE IF NOT EXISTS chats (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id), title TEXT NOT NULL,
-    thread_id TEXT, updated INTEGER NOT NULL
+    thread_id TEXT, updated INTEGER NOT NULL, additional_prompt_md5 TEXT
   );
   CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY, chat_id TEXT NOT NULL REFERENCES chats(id), role TEXT NOT NULL, text TEXT NOT NULL
@@ -59,8 +60,12 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS attachments_project ON attachments(project_id);
 `);
 
-if (!db.prepare('PRAGMA table_info(users)').all().some(column => column.name === 'role')) {
+const userColumns = db.prepare('PRAGMA table_info(users)').all().map(column => column.name);
+if (!userColumns.includes('role')) {
   db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student'");
+}
+if (!userColumns.includes('additional_prompt')) {
+  db.exec("ALTER TABLE users ADD COLUMN additional_prompt TEXT NOT NULL DEFAULT ''");
 }
 if (!db.prepare('PRAGMA table_info(projects)').all().some(column => column.name === 'disabled_reason')) {
   db.exec('ALTER TABLE projects ADD COLUMN disabled_reason TEXT');
@@ -69,8 +74,12 @@ if (!db.prepare('PRAGMA table_info(project_print_permissions)').all().some(colum
   db.exec('ALTER TABLE project_print_permissions ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1))');
 }
 
-if (!db.prepare('PRAGMA table_info(chats)').all().some(column => column.name === 'agent')) {
+const chatColumns = db.prepare('PRAGMA table_info(chats)').all().map(column => column.name);
+if (!chatColumns.includes('agent')) {
   db.exec("ALTER TABLE chats ADD COLUMN agent TEXT NOT NULL DEFAULT 'codex'");
+}
+if (!chatColumns.includes('additional_prompt_md5')) {
+  db.exec('ALTER TABLE chats ADD COLUMN additional_prompt_md5 TEXT');
 }
 
 if (!db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'agent')) {
@@ -90,7 +99,7 @@ if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'ch
       WHERE project_id IN (SELECT project_id FROM chats GROUP BY project_id HAVING count(*) > 1);
     UPDATE messages SET chat_id = (SELECT keep_id FROM project_chat_merge WHERE id = messages.chat_id)
       WHERE chat_id IN (SELECT id FROM project_chat_merge WHERE id <> keep_id);
-    UPDATE chats SET thread_id = NULL WHERE id IN (SELECT keep_id FROM project_chat_merge);
+    UPDATE chats SET thread_id = NULL, additional_prompt_md5 = NULL WHERE id IN (SELECT keep_id FROM project_chat_merge);
     DELETE FROM chats WHERE id IN (SELECT id FROM project_chat_merge WHERE id <> keep_id);
     DROP TABLE project_chat_merge;
     CREATE UNIQUE INDEX chats_one_per_project ON chats(project_id);
@@ -103,6 +112,9 @@ const digest = token => createHash('sha256').update(token).digest('hex');
 const dummySalt = randomBytes(16).toString('hex');
 const expiry = 7 * 24 * 60 * 60 * 1000;
 const passwordCredentials = db.prepare('SELECT salt, password FROM users WHERE id = ? AND role = ?');
+const readAdditionalPrompt = db.prepare('SELECT additional_prompt AS prompt FROM users WHERE id = ?');
+const writeAdditionalPrompt = db.prepare('UPDATE users SET additional_prompt = ? WHERE id = ?');
+const removeSession = db.prepare('DELETE FROM sessions WHERE hash = ?');
 
 export class HttpError extends Error {
   constructor(status, message) {
@@ -185,6 +197,21 @@ export function studentAccount(id) {
   return user;
 }
 
+export function accountPrompt(id) {
+  const account = readAdditionalPrompt.get(id);
+  if (!account) throw new HttpError(404, '账号不存在。');
+  return account.prompt;
+}
+
+export function setAccountPrompt(id, value) {
+  if (typeof value !== 'string' || value.length > 8000) {
+    throw new HttpError(400, '附加提示词最多 8,000 个字符。');
+  }
+  const prompt = value.trim() ? value.replace(/\r\n?/g, '\n') : '';
+  if (!writeAdditionalPrompt.run(prompt, id).changes) throw new HttpError(404, '账号不存在。');
+  return prompt;
+}
+
 export function renameAccount(id, value) {
   studentAccount(id);
   const name = username(value);
@@ -224,12 +251,12 @@ export async function changeAdminPassword(id, currentPassword, password, verifyS
   return replacePassword(id, 'admin', await passwordRecord(password), { previous, verifySession });
 }
 
-function sessionCookie(token, maxAge) {
-  return `workbench=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
+function sessionCookie(token, maxAge, path = '/') {
+  return `workbench=${token}; HttpOnly; SameSite=Strict; Path=${path}; Max-Age=${maxAge}`;
 }
 
-export function clearSessionCookie() {
-  return sessionCookie('', 0);
+export function replaceSessionCookies(rootCookie = sessionCookie('', 0)) {
+  return [rootCookie, ...['/admin', '/admin/', '/api', '/api/'].map(path => sessionCookie('', 0, path))];
 }
 
 export function login(user) {
@@ -239,12 +266,23 @@ export function login(user) {
   return sessionCookie(token, expiry / 1000);
 }
 
+function sessionCookies(req) {
+  return (req.headers.cookie || '').split(/;\s*/).filter(cookie => cookie.startsWith('workbench='))
+    .map(cookie => cookie.slice('workbench='.length));
+}
+
+export function revokeBrowserSessions(req) {
+  return [...new Set(sessionCookies(req).filter(token => /^[a-f0-9]{64}$/.test(token)))].map(token => {
+    const hash = digest(token);
+    removeSession.run(hash);
+    return { hash };
+  });
+}
+
 export function session(req) {
-  const cookies = (req.headers.cookie || '').split(/;\s*/).filter(cookie => cookie.startsWith('workbench='));
-  if (cookies.length !== 1) return null;
-  const token = cookies[0].slice('workbench='.length);
-  if (!/^[a-f0-9]{64}$/.test(token)) return null;
-  const hash = digest(token);
+  const tokens = sessionCookies(req);
+  if (tokens.length !== 1 || !/^[a-f0-9]{64}$/.test(tokens[0])) return null;
+  const hash = digest(tokens[0]);
   const user = db.prepare('SELECT users.id, users.name, users.role, sessions.expires FROM sessions JOIN users ON users.id = user_id WHERE hash = ? AND expires > ?').get(hash, Date.now());
   return user ? { ...user, hash } : null;
 }
@@ -285,7 +323,7 @@ function projectName(value) {
 export function renameProject(project, value) {
   const name = projectName(value);
   if (db.prepare('SELECT 1 FROM projects WHERE user_id = ? AND name = ? AND id <> ?').get(project.user_id, name, project.id)) {
-    throw new HttpError(409, '你已有同名项目。');
+    throw new HttpError(409, '该账号已有同名项目。');
   }
   db.prepare('UPDATE projects SET name = ? WHERE id = ?').run(name, project.id);
   return { ...project, name };

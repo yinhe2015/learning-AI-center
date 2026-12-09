@@ -69,7 +69,7 @@ input:not([type=checkbox]):not([type=radio]), textarea { display: block; width: 
 .main-panel { background: #fff; display: flex; flex-direction: column; height: 100dvh; min-width: 0; }
 .topbar { min-height: 65px; padding: .7rem 1.35rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .context { display: flex; align-items: center; gap: .7rem; min-width: 0; }
-#preview-project { display: inline-flex; align-items: center; flex: 0 0 auto; text-decoration: none; }
+#preview-project { flex: 0 0 auto; }
 .context span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .workspace-grid { display: flex; flex: 1; min-height: 0; }
 .conversation { min-width: 0; flex: 1; display: flex; flex-direction: column; }
@@ -167,7 +167,12 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .danger { border: 1px solid #e9bdc3; border-radius: 8px; background: #fff; color: #9d2738;
   padding: .45rem .75rem; min-height: 38px; white-space: nowrap; }
 .danger:hover:not(:disabled) { background: #fff0f2; }
-#account-form > label, #project-manage-form > label { margin-top: .7rem; }
+#account-form > label, #project-manage-form > label, #admin-reset-password-form > label { margin-top: .7rem; }
+#account-delete-options { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+#account-delete-options > summary { cursor: pointer; color: #9d2738; }
+#account-delete-options[open] > summary { margin-bottom: .5rem; }
+#account-prompt-form textarea, #admin-prompt-form textarea { resize: vertical; }
+#account-prompt-status:not(:empty) { margin: .5rem 0; }
 #project-manage-form .dialog-actions { flex-wrap: wrap; }
 .dialog-actions > a, .admin-actions > a { text-decoration: none; }
 .chat-error, .project-disabled p { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -176,8 +181,10 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .admin-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem;
   background: #fff; border-bottom: 1px solid var(--border); padding: .85rem clamp(1rem, 5vw, 4rem); }
 .admin-heading > div { display: flex; align-items: center; gap: .65rem; }
+.admin-heading > .admin-header-tools { display: block; text-align: right; }
 .admin-heading h1 { font-size: 1.3rem; }
 .admin-main { max-width: 1120px; margin: 0 auto; padding: 1rem; }
+#admin-login-qr { margin-bottom: .75rem; }
 .admin-tabs { display: flex; gap: .25rem; margin-bottom: .85rem; border-bottom: 1px solid var(--border); }
 .admin-tabs > button { margin-bottom: -1px; min-height: 44px; padding: .45rem clamp(.5rem, 3vw, 1.1rem);
   border: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0;
@@ -193,11 +200,12 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .admin-form > label { flex: 1 1 9rem; margin: 0; }
 .admin-form > label > select { display: block; width: 100%; margin-top: .3rem; padding: .5rem;
   border: 1px solid var(--border); border-radius: 8px; background: #fff; color: var(--ink); }
+.preview-launch-options { border: 0; margin: .75rem 0; padding: 0; min-width: 0; }
+#admin-preview-launch-error { white-space: pre-wrap; max-height: 9rem; overflow: auto; }
 .admin-password-form > label { flex-basis: 100%; }
 .admin-manage, .admin-project { margin-top: .75rem; }
 .admin-project .admin-form { margin-top: .5rem; }
-#admin-notice:not(:empty), #admin-error:not(:empty) { margin-bottom: .65rem; }
-#admin-error:empty { display: none; }
+.operation-feedback:not(:empty) { margin: .4rem 0; overflow-wrap: anywhere; }
 .admin-panel-header, .admin-preview-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
 .admin-panel-header { margin-bottom: .65rem; }
 .admin-panel-header > h2, .admin-panel-header > .admin-actions, .admin-preview-row .admin-actions { margin: 0; }

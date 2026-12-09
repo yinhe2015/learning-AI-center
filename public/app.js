@@ -1,3 +1,7 @@
+import { announceBrowserSessionChange, clearRememberedProjects, watchBrowserSession } from './browser-session.js';
+
+watchBrowserSession();
+
 const byId = id => document.getElementById(id);
 const authForm = byId('auth-form');
 const projectForm = byId('project-form');
@@ -8,6 +12,10 @@ const messages = byId('messages');
 const questions = byId('questions');
 const accountDialog = byId('account-dialog');
 const accountForm = byId('account-form');
+const accountPromptForm = byId('account-prompt-form');
+const accountPromptInput = accountPromptForm.elements.prompt;
+const accountPromptSave = accountPromptForm.querySelector('button[type=submit]');
+let accountPromptRequest = 0;
 const manageDialog = byId('project-manage-dialog');
 const manageForm = byId('project-manage-form');
 const projectDialog = byId('project-dialog');
@@ -61,6 +69,10 @@ function setAuthMode(register) {
   byId('auth-prompt').textContent = register ? '已有账号？' : '第一次来？';
   byId('auth-toggle').textContent = register ? '返回登录' : '注册账号';
   authForm.elements.password.autocomplete = register ? 'new-password' : 'current-password';
+  const confirmation = authForm.elements.confirmPassword;
+  confirmation.value = '';
+  confirmation.disabled = !register;
+  byId('auth-confirm-password').hidden = !register;
   byId('auth-error').textContent = '';
 }
 
@@ -70,6 +82,7 @@ function closeStream() {
 }
 
 function showAuth() {
+  clearRememberedProjects();
   closeStream();
   state.settingsStream?.close();
   state.settingsStream = null;
@@ -109,7 +122,8 @@ async function openWorkspace(user) {
     state.defaultAgent = JSON.parse(data).agent;
     renderConversation();
   };
-  const last = localStorage.getItem('project:' + user.name);
+  let last;
+  try { last = sessionStorage.getItem('project:' + user.name); } catch {}
   chooseProject(state.projects.find(project => project.id === last) || state.projects[0]);
 }
 
@@ -131,10 +145,7 @@ function renderLists() {
     : [element('p', '暂无项目', 'nav-hint')]));
   const accessible = state.project && !state.project.disabledReason;
   byId('project-tools').hidden = !accessible;
-  const previewLink = byId('preview-project');
-  previewLink.hidden = !accessible;
-  if (accessible) previewLink.href = '/preview?project=' + state.project.id;
-  else previewLink.removeAttribute('href');
+  byId('preview-project').hidden = !accessible;
   const printLink = byId('print-project-link');
   printLink.hidden = !accessible || !state.project.printEnabled;
   byId('classroom-print-skill').hidden = printLink.hidden;
@@ -166,12 +177,13 @@ function chooseProject(project) {
   state.sending = false;
   resetFiles();
   state.preview = null;
+  previewForm.reset();
   if (previewDialog.open) previewDialog.close();
   if (manageDialog.open) manageDialog.close();
   resetConversation();
   renderLists();
   if (!project) return;
-  localStorage.setItem('project:' + user.name, project.id);
+  try { sessionStorage.setItem('project:' + user.name, project.id); } catch {}
   if (project.disabledReason) return;
   const stream = new EventSource('/api/projects/' + project.id + '/events');
   state.stream = stream;
@@ -199,6 +211,7 @@ function chooseProject(project) {
       const { user } = await api('/me');
       if (state.stream !== stream) return;
       if (!user) showAuth();
+      else if (user.name !== state.user?.name || user.role !== state.user?.role) location.replace('/');
       else if (state.project === project) {
         await loadProjects();
         if (state.stream !== stream) return;
@@ -357,11 +370,15 @@ function renderPreview() {
   const busy = state.previewsInProgress.has(state.project?.id);
   const running = state.preview?.status === 'running';
   const started = running || state.preview?.status === 'starting';
-  const useCommand = previewForm.elements.mode.value === 'command';
+  const { mode, directory, command } = previewForm.elements;
+  const useCommand = mode.value === 'command';
   byId('preview-options').hidden = started;
+  mode.disabled = busy;
+  directory.disabled = busy || useCommand;
+  command.disabled = busy || !useCommand;
   byId('preview-directory').hidden = useCommand;
   byId('preview-command').hidden = !useCommand;
-  previewForm.elements.command.required = useCommand && !started;
+  command.required = useCommand && !started;
   byId('start-preview').hidden = started;
   byId('start-preview').disabled = busy;
   byId('stop-preview').hidden = !started;
@@ -566,29 +583,49 @@ async function uploadFiles(input, attach) {
 byId('auth-toggle').addEventListener('click', () => setAuthMode(!state.register));
 authForm.addEventListener('submit', async event => {
   event.preventDefault();
+  const { password, confirmPassword } = authForm.elements;
+  if (state.register && password.value !== confirmPassword.value) {
+    byId('auth-error').textContent = '两次输入的密码不一致。';
+    confirmPassword.focus();
+    return;
+  }
   const button = byId('auth-submit');
   button.disabled = true;
   byId('auth-error').textContent = '';
   try {
-    const { user } = await api(state.register ? '/register' : '/login', Object.fromEntries(new FormData(authForm)));
-    await openWorkspace(user);
+    await api(state.register ? '/register' : '/login', Object.fromEntries(new FormData(authForm)));
+    authForm.reset();
+    announceBrowserSessionChange();
+    location.replace('/');
   } catch (error) {
     (state.user ? byId('chat-error') : byId('auth-error')).textContent = error.message;
   } finally { button.disabled = false; }
 });
 byId('logout').addEventListener('click', async () => {
-  try { await api('/logout', {}); showAuth(); }
+  try {
+    await api('/logout', {});
+    announceBrowserSessionChange();
+    location.replace('/');
+  }
   catch (error) { showChatError(error); }
 });
 byId('new-project').addEventListener('click', newProject);
-byId('preview-settings').addEventListener('click', () => {
-  if (!state.project || state.previewsInProgress.has(state.project.id)) return;
+function showPreviewSettings() {
+  const project = state.project;
+  if (!project || project.disabledReason || previewDialog.open) return;
+  if (state.previewsInProgress.has(project.id)) {
+    previewDialog.showModal();
+    renderPreview();
+    return;
+  }
   state.preview = null;
   previewForm.reset();
   byId('preview-copy-status').textContent = '';
   previewDialog.showModal();
-  void updatePreview(state.project);
-});
+  void updatePreview(project);
+}
+byId('preview-project').addEventListener('click', showPreviewSettings);
+byId('preview-settings').addEventListener('click', showPreviewSettings);
 byId('close-preview').addEventListener('click', () => previewDialog.close());
 byId('stop-preview').addEventListener('click', () => {
   if (state.project && !state.previewsInProgress.has(state.project.id)) void updatePreview(state.project, '/stop', {});
@@ -623,20 +660,64 @@ for (const id of ['login-qr-auth', 'login-qr-workbench']) {
   });
 }
 byId('close-qr').addEventListener('click', () => qrDialog.close());
-byId('open-account').addEventListener('click', () => {
+byId('open-account').addEventListener('click', async () => {
+  const request = ++accountPromptRequest;
   accountForm.reset();
+  byId('account-delete-options').open = false;
   byId('account-error').textContent = '';
+  accountPromptForm.reset();
+  accountPromptInput.disabled = true;
+  accountPromptSave.disabled = true;
+  byId('account-prompt-status').textContent = '正在读取…';
+  byId('account-prompt-error').textContent = '';
   accountDialog.showModal();
+  try {
+    const { prompt } = await api('/account/prompt');
+    if (request !== accountPromptRequest || !accountDialog.open) return;
+    accountPromptInput.value = prompt;
+    accountPromptInput.disabled = false;
+    accountPromptSave.disabled = false;
+    byId('account-prompt-status').textContent = '';
+  } catch (error) {
+    if (request !== accountPromptRequest || !accountDialog.open) return;
+    byId('account-prompt-status').textContent = '';
+    byId('account-prompt-error').textContent = error.message;
+  }
 });
 byId('close-account').addEventListener('click', () => accountDialog.close());
+accountPromptForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (accountPromptSave.disabled) return;
+  const request = accountPromptRequest;
+  accountPromptInput.disabled = true;
+  accountPromptSave.disabled = true;
+  byId('account-prompt-status').textContent = '';
+  byId('account-prompt-error').textContent = '';
+  try {
+    const { prompt } = await api('/account/prompt', { prompt: accountPromptInput.value });
+    if (request !== accountPromptRequest || !accountDialog.open) return;
+    accountPromptInput.value = prompt;
+    byId('account-prompt-status').textContent = '附加提示词已保存。';
+  } catch (error) {
+    if (request === accountPromptRequest && accountDialog.open) byId('account-prompt-error').textContent = error.message;
+  } finally {
+    if (request === accountPromptRequest && accountDialog.open) {
+      accountPromptInput.disabled = false;
+      accountPromptSave.disabled = false;
+    }
+  }
+});
 accountForm.addEventListener('submit', async event => {
   event.preventDefault();
   const button = accountForm.querySelector('button[type=submit]');
+  if (button.disabled || !accountForm.elements.confirm.checked ||
+      !window.confirm('再次确认注销账号？账号、项目文件和消息将被永久删除。')) return;
   button.disabled = true;
   byId('account-error').textContent = '';
   try {
-    await api('/account/delete', { password: accountForm.elements.password.value, confirm: accountForm.elements.confirm.checked });
+    await api('/account/delete', { password: accountForm.elements.password.value, confirm: true, confirmAgain: true });
     accountForm.reset();
+    announceBrowserSessionChange();
     showAuth();
     byId('auth-error').textContent = '账号已注销。';
   } catch (error) {
@@ -669,15 +750,20 @@ manageForm.addEventListener('submit', async event => {
     byId('project-manage-error').textContent = error.message;
   } finally { button.disabled = false; }
 });
-byId('delete-project').addEventListener('click', async () => {
+byId('delete-project').addEventListener('click', async event => {
+  const button = event.currentTarget;
   const project = state.project;
-  if (!project || !window.confirm('删除「' + project.name + '」的全部项目文件和消息？')) return;
+  if (button.disabled || !project || !window.confirm('删除「' + project.name + '」的全部项目文件和消息？') ||
+      !window.confirm('再次确认删除「' + project.name + '」？此操作无法撤销。')) return;
+  button.disabled = true;
+  byId('project-manage-error').textContent = '';
   try {
-    await api('/projects/' + project.id + '/delete', { confirm: true });
+    await api('/projects/' + project.id + '/delete', { confirm: true, confirmAgain: true });
     state.projects = state.projects.filter(item => item.id !== project.id);
     if (state.project === project || !state.project) chooseProject(state.projects[0]);
     else renderLists();
   } catch (error) { byId('project-manage-error').textContent = error.message; }
+  finally { button.disabled = false; }
 });
 byId('refresh-project-status').addEventListener('click', async () => {
   const project = state.project;
@@ -774,6 +860,7 @@ try {
     address.textContent = lanUrl;
   }
   if (user) await openWorkspace(user);
+  else clearRememberedProjects();
 } catch (error) {
   (state.user ? byId('chat-error') : byId('auth-error')).textContent = error.message;
 }
