@@ -23,16 +23,10 @@
       <button id="admin-tab-print" type="button" role="tab" aria-selected="false" aria-controls="admin-print-panel" tabindex="-1">打印记录</button>
     </div>
     <section id="admin-settings-panel" role="tabpanel" aria-labelledby="admin-tab-settings" tabindex="0">
-      <section class="admin-panel workspace-entry">
-        <h2>进入项目工作台</h2>
-        <form id="workspace-form" class="admin-form" action="/workspace">
-          <label>账号<select name="account" required></select></label>
-          <label>项目<select name="project"></select></label>
-          <button type="submit" class="primary" disabled>进入工作台</button>
-        </form>
-        <p id="workspace-feedback" class="operation-feedback muted" role="status"></p>
-      </section>
-      <button id="admin-login-qr" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-qr-dialog" hidden>打开登录二维码</button>
+      <div class="admin-actions workspace-entry">
+        <a href="/workspace" class="primary">进入管理员的项目工作台</a>
+        <button id="admin-login-qr" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-qr-dialog" hidden>打开登录二维码</button>
+      </div>
       <p id="admin-qr-feedback" class="operation-feedback muted" role="status"></p>
       <div class="admin-grid">
         <section class="admin-panel">
@@ -77,7 +71,10 @@
           <div id="admin-accounts" class="nav-list"></div>
         </section>
         <section class="admin-panel" id="account-detail" hidden>
-          <h2 id="account-name"></h2>
+          <div class="admin-panel-header">
+            <h2 id="account-name"></h2>
+            <div class="admin-actions"><a id="account-workspace" class="primary">进入项目工作台</a></div>
+          </div>
           <div class="admin-actions">
             <button id="rename-account" type="button" class="secondary">重命名</button>
             <button id="reset-password" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-reset-password-dialog">改密码</button>
@@ -94,7 +91,6 @@
         <h2 id="admin-project-name"></h2>
         <p id="admin-project-disabled" class="error" hidden></p>
         <div class="admin-actions">
-          <a id="admin-open-project" class="primary">进入项目</a>
           <button id="admin-fork" type="button" class="secondary">Fork 复制项目</button>
           <a id="admin-print" class="secondary" target="_blank" rel="noopener">教室打印</a>
           <button id="admin-rename-project" type="button" class="secondary">重命名</button>

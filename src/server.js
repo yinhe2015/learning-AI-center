@@ -359,6 +359,15 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
   throw new HttpError(404, '找不到该页面。');
 }
 
+function workspaceOwner(user, params) {
+  const account = params.get('account');
+  if (account === null || account === user.id || account === user.name) return user;
+  if (user.role !== 'admin') throw new HttpError(403, '只能进入自己的项目工作台。');
+  const owner = db.prepare('SELECT id, name FROM users WHERE id = ? OR name = ?').get(account, account);
+  if (!owner) throw new HttpError(404, '账号不存在。');
+  return owner;
+}
+
 async function serve(req, res, origins) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy', styles);
@@ -379,11 +388,26 @@ async function serve(req, res, origins) {
     }
     const user = session(req);
     if (method === 'GET' && assets.has(pathname)) {
-      if (['/admin', '/workspace'].includes(pathname) && user?.role !== 'admin') return res.writeHead(303, { Location: '/' }).end();
+      const redirect = Location => res.writeHead(303, { Location }).end();
+      if (pathname === '/' && user) return redirect(user.role === 'admin' ? '/admin' : '/workspace');
+      if (pathname === '/admin' && user?.role !== 'admin') return redirect('/');
+      if (pathname === '/workspace') {
+        if (!user) return redirect('/');
+        try { workspaceOwner(user, searchParams); }
+        catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          res.writeHead(error.status, { 'Content-Type': 'text/html; charset=utf-8' });
+          return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>无法进入工作台</title>' +
+            '<p>' + error.message + '</p><a href="/workspace">返回自己的工作台</a></html>');
+        }
+        if (searchParams.has('project')) {
+          searchParams.delete('project');
+          return redirect('/workspace' + (searchParams.size ? '?' + searchParams : ''));
+        }
+      }
       if (pathname === '/admin.js' && user?.role !== 'admin') {
         throw new HttpError(404, '找不到该页面。');
       }
-      if (pathname === '/' && user?.role === 'admin') return res.writeHead(303, { Location: '/admin' }).end();
       const asset = assets.get(pathname);
       res.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8` });
       return res.end(asset.data);
@@ -434,16 +458,14 @@ async function serve(req, res, origins) {
     if (method === 'GET' && pathname === '/api/settings/events') return eventStream(req, res, user, null);
     if (method === 'POST' && pathname === '/api/settings') throw new HttpError(403, '需要管理员权限。');
     if (pathname === '/api/projects') {
-      const accountId = searchParams.get('account') ?? user.id;
-      if (accountId !== user.id && user.role !== 'admin') throw new HttpError(403, '需要管理员权限。');
-      const owner = workspaceAccount(accountId);
+      const owner = workspaceOwner(user, searchParams);
       if (method === 'GET') {
         const projects = listProjects.all(owner.id).map(projectInfo);
         return json(res, 200, { owner: owner.name, projects, agents: agentList(), defaultAgent: currentAgent() });
       }
       const { name } = await body(req);
       if (session(req)?.hash !== user.hash) throw new HttpError(401, '请重新登录。');
-      return json(res, 201, createProject(workspaceAccount(accountId).id, name));
+      return json(res, 201, createProject(workspaceAccount(owner.id).id, name));
     }
     const projectMatch = pathname.match(/^\/api\/projects\/([a-f0-9-]+)\/(events|turn|stop|fork|rename|delete|zip|print|answers(?:\/([a-f0-9-]+))|files|file|preview(?:\/stop)?|uploads(?:\/([a-f0-9-]+))?)$/);
     if (projectMatch) {

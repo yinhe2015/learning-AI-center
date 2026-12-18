@@ -5,7 +5,6 @@ watchBrowserSession();
 const byId = id => document.getElementById(id);
 const state = { account: null, project: null, preview: null, action: null, printer: null };
 const tabs = [...document.querySelectorAll('.admin-tabs [role="tab"]')];
-const workspaceForm = byId('workspace-form');
 const agentForm = byId('agent-form');
 const passwordForm = byId('admin-password-form');
 const previewForm = byId('admin-preview-form');
@@ -117,34 +116,10 @@ function item(label, selected, action, feedback) {
   return control;
 }
 
-async function loadWorkspaceProjects() {
-  const { account, project } = workspaceForm.elements;
-  const id = account.value;
-  const button = workspaceForm.querySelector('button');
-  button.disabled = true;
-  project.replaceChildren();
-  notice('workspace-feedback');
-  if (!id) return;
-  try {
-    const { projects } = await api(accountPath(id) + '/projects');
-    if (account.value !== id) return;
-    for (const item of projects) project.add(new Option(item.name + (item.disabledReason ? ' · 已禁用' : ''), item.id));
-    if (!projects.length) project.add(new Option('暂无项目，进入后创建', ''));
-    button.disabled = false;
-  } catch (error) {
-    if (account.value === id) report('workspace-feedback', error);
-  }
-}
-workspaceForm.elements.account.addEventListener('change', loadWorkspaceProjects);
-
 async function loadAccounts(select = state.account?.id) {
   const { accounts } = await api('admin/accounts');
-  const selected = workspaceForm.elements.account.value;
-  for (const select of [workspaceForm.elements.account, actionForm.elements.account]) {
-    select.replaceChildren(...accounts.map(account => new Option(account.name + (account.role === 'admin' ? '（管理员）' : ''), account.id)));
-  }
-  if (accounts.some(item => item.id === selected)) workspaceForm.elements.account.value = selected;
-  void loadWorkspaceProjects();
+  actionForm.elements.account.replaceChildren(...accounts.map(account =>
+    new Option(account.name + (account.role === 'admin' ? '（管理员）' : ''), account.id)));
   byId('admin-accounts').replaceChildren(...accounts.map(account =>
     item(account.name + ' · ' + account.projects + ' 个项目', account.id === select, () => loadAccounts(account.id), 'admin-account-list-feedback')));
   if (!accounts.length) byId('admin-accounts').append(node('p', '暂无普通账号。', 'nav-hint'));
@@ -166,6 +141,7 @@ async function loadAccounts(select = state.account?.id) {
   renderProject();
   byId('account-detail').hidden = false;
   byId('account-name').textContent = account.name;
+  byId('account-workspace').href = account.role === 'admin' ? '/workspace' : '/workspace?account=' + account.id;
   byId('rename-account').parentElement.hidden = account.role === 'admin';
   byId('admin-projects').replaceChildren();
   await loadProjects(account, keep);
@@ -231,7 +207,6 @@ function renderProject() {
   byId('admin-project-disabled').hidden = !disabled;
   byId('admin-project-disabled').textContent = disabled ? '已禁用　原因：' + project.disabledReason : '';
   byId('admin-zip').href = '/api/' + projectPath(project.id) + '/zip';
-  byId('admin-open-project').href = '/workspace?' + new URLSearchParams({ account: state.account.id, project: project.id });
   byId('admin-fork').hidden = disabled;
   byId('admin-print').hidden = disabled || !project.printEnabled;
   byId('admin-print').href = '/print?project=' + project.id;
@@ -739,7 +714,7 @@ async function loadAgentSettings() {
 
 await Promise.all([
   loadAgentSettings().catch(error => report('admin-agent-feedback', error)),
-  loadAccounts().catch(error => { report('admin-account-list-feedback', error); report('workspace-feedback', error); }),
+  loadAccounts().catch(error => report('admin-account-list-feedback', error)),
   refreshPrintHistory(),
   loadLoginQr().catch(error => report('admin-qr-feedback', error))
 ]);

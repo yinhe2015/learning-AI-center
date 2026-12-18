@@ -104,14 +104,16 @@ function showAuth() {
   resetConversation();
 }
 
-const query = new URLSearchParams(location.search);
-const adminWorkspace = location.pathname === '/workspace';
-const projectsPath = adminWorkspace ? '/projects?account=' + encodeURIComponent(query.get('account') || '') : '/projects';
+const account = new URLSearchParams(location.search).get('account');
+const projectsPath = account === null ? '/projects' : '/projects?account=' + encodeURIComponent(account);
 
 async function openWorkspace(user) {
-  if (user.role === 'admin' && !adminWorkspace) { location.replace('/admin'); return; }
-  byId('admin-return').hidden = !adminWorkspace;
-  byId('open-account').hidden = adminWorkspace;
+  if (location.pathname !== '/workspace') {
+    location.replace(user.role === 'admin' ? '/admin' : '/workspace');
+    return;
+  }
+  byId('admin-return').hidden = user.role !== 'admin';
+  byId('open-account').hidden = user.role === 'admin';
   state.user = user;
   byId('username').textContent = user.name;
   byId('avatar').textContent = user.name[0].toUpperCase();
@@ -128,17 +130,14 @@ async function openWorkspace(user) {
     state.defaultAgent = JSON.parse(data).agent;
     renderConversation();
   };
-  let last;
-  if (adminWorkspace) last = query.get('project');
-  else try { last = sessionStorage.getItem('project:' + user.name); } catch {}
-  chooseProject(state.projects.find(project => project.id === last) || state.projects[0]);
+  chooseProject(null);
 }
 
 async function loadProjects() {
   const user = state.user;
   const { owner, projects, agents, defaultAgent } = await api(projectsPath);
   if (state.user !== user) return;
-  if (adminWorkspace) {
+  if (user.role === 'admin') {
     byId('username').textContent = owner;
     byId('avatar').textContent = owner[0].toUpperCase();
     document.title = owner + ' · 管理员工作台';
@@ -183,7 +182,6 @@ function resetConversation() {
 
 function chooseProject(project) {
   if (!state.user) return;
-  const user = state.user;
   closeStream();
   state.project = project || null;
   state.sending = false;
@@ -195,12 +193,6 @@ function chooseProject(project) {
   resetConversation();
   renderLists();
   if (!project) return;
-  if (adminWorkspace) {
-    query.set('project', project.id);
-    history.replaceState(null, '', '/workspace?' + query);
-  } else {
-    try { sessionStorage.setItem('project:' + user.name, project.id); } catch {}
-  }
   if (project.disabledReason) return;
   const stream = new EventSource('/api/projects/' + project.id + '/events');
   state.stream = stream;
@@ -262,11 +254,12 @@ function renderConversation() {
   const showEmpty = !blocked && !entries.length && !snapshot?.draft;
   byId('empty').hidden = !showEmpty;
   composer.hidden = !hasProject || blocked;
-  byId('empty-title').textContent = hasProject ? '开始这个项目' : '创建第一个项目';
+  const canSelect = state.projects.length > 0;
+  byId('empty-title').textContent = hasProject ? '开始这个项目' : canSelect ? '选择项目' : '创建第一个项目';
   const agent = chatAgent();
   byId('chat-agent').textContent = hasProject ? agent.label : '';
   byId('empty-description').textContent = hasProject ? '告诉 ' + agent.label + ' 你想在这个项目里做什么。'
-    : '每个项目都有自己的目录和预览。';
+    : canSelect ? '从项目列表中选择一个项目，或创建新项目。' : '每个项目都有自己的目录和预览。';
   message.placeholder = '给 ' + agent.label + ' 发消息';
   byId('empty-action').hidden = hasProject;
 

@@ -29,7 +29,7 @@ test('管理员工作台、打印权限、独立副本和上传目录清理', as
   await once(server.stdout, 'data');
   function client() {
     let cookie = '';
-    return async (path, data, status = 200) => {
+    const api = async (path, data, status = 200) => {
       const file = Buffer.isBuffer(data);
       const response = await fetch(origin + '/api/' + path, {
         method: data === undefined ? 'GET' : 'POST',
@@ -41,6 +41,8 @@ test('管理员工作台、打印权限、独立副本和上传目录清理', as
       assert.equal(response.status, status, path + ' ' + text);
       return response.headers.get('content-type').includes('json') ? JSON.parse(text) : text;
     };
+    api.page = path => fetch(origin + path, { headers: { cookie }, redirect: 'manual' });
+    return api;
   }
   const admin = client(), student = client();
   await admin('login', { name: 'admin', password });
@@ -48,7 +50,22 @@ test('管理员工作台、打印权限、独立副本和上传目录清理', as
   const { accounts } = await admin('admin/accounts');
   const owner = accounts.find(account => account.name === 'alice').id;
   const target = accounts.find(account => account.role === 'admin').id;
-  await student('projects?account=' + target, undefined, 403);
+  assert.equal((await client().page('/workspace')).headers.get('location'), '/');
+  assert.equal((await student.page('/')).headers.get('location'), '/workspace');
+  assert.equal((await admin.page('/')).headers.get('location'), '/admin');
+  for (const account of ['', '?account=alice', '?account=' + owner]) {
+    assert.equal((await student.page('/workspace' + account)).status, 200);
+    assert.equal((await student('projects' + account)).owner, 'alice');
+  }
+  assert.equal((await admin('projects')).owner, 'admin');
+  assert.equal((await admin('projects?account=alice')).owner, 'alice');
+  assert.equal((await admin.page('/workspace?account=missing')).status, 404);
+  assert.equal((await admin.page('/workspace?account=alice&project=old')).headers.get('location'), '/workspace?account=alice');
+  for (const account of ['admin', target, 'missing']) {
+    assert.equal((await student.page('/workspace?account=' + account)).status, 403);
+    await student('projects?account=' + account, undefined, 403);
+    await student('projects?account=' + account, { name: '越权' }, 403);
+  }
   const { id } = await admin('projects?account=' + owner, { name: '原项目' }, 201);
   const base = 'projects/' + id;
   const directory = join(root, 'workspaces', owner, id);
