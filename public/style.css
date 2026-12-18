@@ -184,7 +184,6 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 .admin-heading > .admin-header-tools { display: block; text-align: right; }
 .admin-heading h1 { font-size: 1.3rem; }
 .admin-main { max-width: 1120px; margin: 0 auto; padding: 1rem; }
-#admin-login-qr { margin-bottom: .75rem; }
 .admin-tabs { display: flex; gap: .25rem; margin-bottom: .85rem; border-bottom: 1px solid var(--border); }
 .admin-tabs > button { margin-bottom: -1px; min-height: 44px; padding: .45rem clamp(.5rem, 3vw, 1.1rem);
   border: 0; border-bottom: 3px solid transparent; border-radius: 8px 8px 0 0;
@@ -227,3 +226,7 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 @media (max-width: 420px) {
   .admin-tabs > button { flex: 1; padding-inline: .2rem; font-size: .875rem; }
 }
+
+.workspace-entry { margin-bottom: .85rem; }
+#admin-return { white-space: nowrap; text-decoration: none; color: var(--accent); }
+#admin-action-context { overflow-wrap: anywhere; margin-bottom: .6rem; }

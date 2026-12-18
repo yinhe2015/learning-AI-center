@@ -9,7 +9,7 @@ const maxImage = 10 * mib;
 const maxProject = 512 * mib;
 const idPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const add = db.prepare('INSERT INTO attachments (id, project_id, name, size, image_type) VALUES (?, ?, ?, ?, ?)');
-const find = db.prepare('SELECT id, name, size, image_type FROM attachments WHERE id = ? AND project_id = ?');
+const find = db.prepare('SELECT id, name, size, image_type, folder_id FROM attachments WHERE id = ? AND project_id = ?');
 const list = db.prepare('SELECT id, name, size, image_type FROM attachments WHERE project_id = ? ORDER BY rowid DESC');
 const total = db.prepare('SELECT COALESCE(SUM(size), 0) AS bytes FROM attachments WHERE project_id = ?');
 let reading = 0;
@@ -22,7 +22,7 @@ function imageType(bytes) {
 }
 
 function attachmentPath(item) {
-  return `${uploadFolder}/${item.id}/${item.name}`;
+  return `${uploadFolder}/${item.folder_id || item.id}/${item.name}`;
 }
 
 function checkedFile(project, item) {

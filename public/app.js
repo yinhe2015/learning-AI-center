@@ -104,8 +104,16 @@ function showAuth() {
   resetConversation();
 }
 
+const account = new URLSearchParams(location.search).get('account');
+const projectsPath = account === null ? '/projects' : '/projects?account=' + encodeURIComponent(account);
+
 async function openWorkspace(user) {
-  if (user.role === 'admin') { location.replace('/admin'); return; }
+  if (location.pathname !== '/workspace') {
+    location.replace(user.role === 'admin' ? '/admin' : '/workspace');
+    return;
+  }
+  byId('admin-return').hidden = user.role !== 'admin';
+  byId('open-account').hidden = user.role === 'admin';
   state.user = user;
   byId('username').textContent = user.name;
   byId('avatar').textContent = user.name[0].toUpperCase();
@@ -122,15 +130,18 @@ async function openWorkspace(user) {
     state.defaultAgent = JSON.parse(data).agent;
     renderConversation();
   };
-  let last;
-  try { last = sessionStorage.getItem('project:' + user.name); } catch {}
-  chooseProject(state.projects.find(project => project.id === last) || state.projects[0]);
+  chooseProject(null);
 }
 
 async function loadProjects() {
   const user = state.user;
-  const { projects, agents, defaultAgent } = await api('/projects');
+  const { owner, projects, agents, defaultAgent } = await api(projectsPath);
   if (state.user !== user) return;
+  if (user.role === 'admin') {
+    byId('username').textContent = owner;
+    byId('avatar').textContent = owner[0].toUpperCase();
+    document.title = owner + ' · 管理员工作台';
+  }
   state.projects = projects;
   state.agents = agents;
   state.defaultAgent = defaultAgent;
@@ -171,7 +182,6 @@ function resetConversation() {
 
 function chooseProject(project) {
   if (!state.user) return;
-  const user = state.user;
   closeStream();
   state.project = project || null;
   state.sending = false;
@@ -183,7 +193,6 @@ function chooseProject(project) {
   resetConversation();
   renderLists();
   if (!project) return;
-  try { sessionStorage.setItem('project:' + user.name, project.id); } catch {}
   if (project.disabledReason) return;
   const stream = new EventSource('/api/projects/' + project.id + '/events');
   state.stream = stream;
@@ -196,6 +205,12 @@ function chooseProject(project) {
     if (state.stream !== stream) return;
     const updated = JSON.parse(event.data);
     if (!updated.deleted && !updated.disabledReason) {
+      if (updated.uploadsCleared) {
+        state.attachments = [];
+        renderAttachments();
+        resetFiles();
+        renderConversation();
+      }
       Object.assign(project, updated);
       renderLists();
       return;
@@ -239,11 +254,12 @@ function renderConversation() {
   const showEmpty = !blocked && !entries.length && !snapshot?.draft;
   byId('empty').hidden = !showEmpty;
   composer.hidden = !hasProject || blocked;
-  byId('empty-title').textContent = hasProject ? '开始这个项目' : '创建第一个项目';
+  const canSelect = state.projects.length > 0;
+  byId('empty-title').textContent = hasProject ? '开始这个项目' : canSelect ? '选择项目' : '创建第一个项目';
   const agent = chatAgent();
   byId('chat-agent').textContent = hasProject ? agent.label : '';
   byId('empty-description').textContent = hasProject ? '告诉 ' + agent.label + ' 你想在这个项目里做什么。'
-    : '每个项目都有自己的目录和预览。';
+    : canSelect ? '从项目列表中选择一个项目，或创建新项目。' : '每个项目都有自己的目录和预览。';
   message.placeholder = '给 ' + agent.label + ' 发消息';
   byId('empty-action').hidden = hasProject;
 
@@ -360,9 +376,21 @@ function showChatError(error) {
   byId('chat-error').textContent = error.message;
 }
 
-function newProject() {
+byId('copy-project').addEventListener('click', () => {
+  if (!state.project) return;
+  manageDialog.close();
+  newProject(state.project);
+});
+
+function newProject(source = null) {
+  const copy = Boolean(source);
+  projectForm.dataset.source = copy ? source.id : '';
+  byId('project-dialog-title').textContent = copy ? '复制项目' : '创建项目';
+  byId('copy-description').hidden = !copy;
+  projectForm.querySelector('button[type=submit]').textContent = copy ? '复制' : '创建';
   byId('project-error').textContent = '';
   projectForm.reset();
+  if (copy) projectForm.elements.name.value = source.name.slice(0, 55) + ' 副本';
   projectDialog.showModal();
 }
 
@@ -609,7 +637,7 @@ byId('logout').addEventListener('click', async () => {
   }
   catch (error) { showChatError(error); }
 });
-byId('new-project').addEventListener('click', newProject);
+byId('new-project').addEventListener('click', () => newProject());
 function showPreviewSettings() {
   const project = state.project;
   if (!project || project.disabledReason || previewDialog.open) return;
@@ -772,7 +800,7 @@ byId('refresh-project-status').addEventListener('click', async () => {
     if (state.project === project) chooseProject(state.projects.find(item => item.id === project.id));
   } catch (error) { showChatError(error); }
 });
-byId('empty-action').addEventListener('click', newProject);
+byId('empty-action').addEventListener('click', () => newProject());
 byId('cancel-project').addEventListener('click', () => projectDialog.close());
 projectForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -780,7 +808,8 @@ projectForm.addEventListener('submit', async event => {
   button.disabled = true;
   byId('project-error').textContent = '';
   try {
-    const project = await api('/projects', { name: projectForm.elements.name.value });
+    const source = projectForm.dataset.source;
+    const project = await api(source ? '/projects/' + source + '/fork' : projectsPath, { name: projectForm.elements.name.value });
     projectDialog.close();
     await loadProjects();
     chooseProject(state.projects.find(candidate => candidate.id === project.id) || project);

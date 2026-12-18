@@ -23,7 +23,10 @@
       <button id="admin-tab-print" type="button" role="tab" aria-selected="false" aria-controls="admin-print-panel" tabindex="-1">打印记录</button>
     </div>
     <section id="admin-settings-panel" role="tabpanel" aria-labelledby="admin-tab-settings" tabindex="0">
-      <button id="admin-login-qr" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-qr-dialog" hidden>打开登录二维码</button>
+      <div class="admin-actions workspace-entry">
+        <a href="/workspace" class="primary">进入管理员的项目工作台</a>
+        <button id="admin-login-qr" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-qr-dialog" hidden>打开登录二维码</button>
+      </div>
       <p id="admin-qr-feedback" class="operation-feedback muted" role="status"></p>
       <div class="admin-grid">
         <section class="admin-panel">
@@ -68,7 +71,10 @@
           <div id="admin-accounts" class="nav-list"></div>
         </section>
         <section class="admin-panel" id="account-detail" hidden>
-          <h2 id="account-name"></h2>
+          <div class="admin-panel-header">
+            <h2 id="account-name"></h2>
+            <div class="admin-actions"><a id="account-workspace" class="primary">进入项目工作台</a></div>
+          </div>
           <div class="admin-actions">
             <button id="rename-account" type="button" class="secondary">重命名</button>
             <button id="reset-password" type="button" class="secondary" aria-haspopup="dialog" aria-controls="admin-reset-password-dialog">改密码</button>
@@ -85,12 +91,15 @@
         <h2 id="admin-project-name"></h2>
         <p id="admin-project-disabled" class="error" hidden></p>
         <div class="admin-actions">
+          <button id="admin-fork" type="button" class="secondary">Fork 复制项目</button>
+          <a id="admin-print" class="secondary" target="_blank" rel="noopener">教室打印</a>
           <button id="admin-rename-project" type="button" class="secondary">重命名</button>
           <button id="admin-chat" type="button" class="secondary">查看聊天</button>
           <a id="admin-zip" class="secondary">下载 ZIP</a>
           <button id="admin-disable" type="button" class="secondary">禁用</button>
           <button id="admin-enable" type="button" class="secondary" hidden>解除禁用</button>
           <button id="admin-print-permission" type="button" class="secondary" hidden>开启教室打印</button>
+          <button id="admin-clear-uploads" type="button" class="danger">删除上传的文件</button>
           <button id="admin-delete-project" type="button" class="danger">删除项目</button>
         </div>
         <p id="admin-project-feedback" class="operation-feedback muted" role="status"></p>
@@ -168,6 +177,7 @@
     <form id="admin-action-form">
       <h2 id="admin-action-title"></h2>
       <p id="admin-action-context" class="muted"></p>
+      <label id="fork-target" hidden>目标账号<select name="account"></select></label>
       <label id="admin-action-field"><span id="admin-action-label"></span><input name="value" maxlength="500"></label>
       <p id="admin-action-error" class="error" role="alert"></p>
       <div class="dialog-actions">

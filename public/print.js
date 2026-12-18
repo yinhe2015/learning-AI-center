@@ -42,7 +42,7 @@ form.addEventListener('submit', async event => {
 if (/^[a-f0-9-]{36}$/.test(project)) {
   try {
     const info = await api();
-    document.getElementById('print-project').textContent = info.name;
+    document.getElementById('print-project').textContent = info.owner ? info.owner + ' · ' + info.name : info.name;
     form.elements.file.value = query.get('file')?.slice(0, 2048) || '';
     form.hidden = false;
   } catch (error) {

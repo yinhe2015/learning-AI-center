@@ -4,12 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { constants, createReadStream, openSync, readFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import {
-  db, authenticate, replaceSessionCookies, revokeBrowserSessions, login, session, verifyPassword, studentAccount,
+  db, authenticate, replaceSessionCookies, revokeBrowserSessions, login, session, verifyPassword, studentAccount, workspaceAccount,
   renameAccount, changePassword, changeAdminPassword, accountPrompt, setAccountPrompt, deleteAccount, createProject,
-  renameProject, deleteProject, projectInfo, enabledProject, projectPath, setPrintAllowed, HttpError
+  renameProject, deleteProject, clearUploads, projectInfo, enabledProject, projectPath, setPrintAllowed, HttpError
 } from './store.js';
 import { agentList, requireAgent } from './agents.js';
 import { snapshot, subscribe, startTurn, stopTurn, answerQuestion, cancelProjectTurn, shutdownTurns } from './codex.js';
+import { forkProject } from './fork.js';
 import { projectFiles } from './files.js';
 import { cancelProjectDownloads, sendProjectZip } from './project-download.js';
 import { prepareLan } from './lan.js';
@@ -39,6 +40,7 @@ const loginQr = lanUrl ? await QRCode.toBuffer(lanUrl, { width: 360, margin: 4 }
 const styles = "default-src 'self'; style-src 'self'; script-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
+  ['/workspace', ['index.html', 'text/html']],
   ['/app.js', ['app.js', 'text/javascript']],
   ['/browser-session.js', ['browser-session.js', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']],
@@ -153,10 +155,10 @@ function eventStream(req, res, user, chatId, projectId) {
   else settings(currentAgent());
 }
 
-function notifyProject(project, deleted = false) {
+function notifyProject(project, deleted = false, uploadsCleared = false) {
   for (const res of projectStreams.get(project.id) || []) {
     if (res.writableEnded) continue;
-    res.write(`event: project\ndata: ${JSON.stringify({ ...projectInfo(project), deleted })}\n\n`);
+    res.write(`event: project\ndata: ${JSON.stringify({ ...projectInfo(project), deleted, uploadsCleared })}\n\n`);
     if (deleted || project.disabled_reason !== null) res.end();
   }
 }
@@ -272,9 +274,9 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
   if (pathname === '/api/admin/accounts') {
     if (method === 'GET') {
       return json(res, 200, { accounts: db.prepare(`
-        SELECT users.id, users.name, count(projects.id) AS projects FROM users
+        SELECT users.id, users.name, users.role, count(projects.id) AS projects FROM users
         LEFT JOIN projects ON projects.user_id = users.id
-        WHERE users.role = 'student' GROUP BY users.id ORDER BY users.name COLLATE NOCASE
+        GROUP BY users.id ORDER BY users.role, users.name COLLATE NOCASE
       `).all() });
     }
     const { name, password } = await body(req);
@@ -284,9 +286,12 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
   const accountMatch = pathname.match(/^\/api\/admin\/accounts\/([a-f0-9-]+)\/(projects|rename|password|delete|prompt)$/);
   if (accountMatch) {
     const [, id, action] = accountMatch;
+    if (method === 'GET' && action === 'projects') {
+      workspaceAccount(id);
+      return json(res, 200, { projects: listProjects.all(id).map(projectInfo) });
+    }
     studentAccount(id);
     if (action === 'prompt') return serveAccountPrompt(req, res, method, id, user);
-    if (method === 'GET' && action === 'projects') return json(res, 200, { projects: listProjects.all(id).map(projectInfo) });
     if (method !== 'POST' || action === 'projects') throw new HttpError(405, '请求方式无效。');
     const data = await body(req);
     if (action === 'rename') return json(res, 200, renameAccount(id, data.name));
@@ -298,12 +303,25 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
     removeUser(id, true);
     return json(res, 200, {});
   }
-  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|rename|delete|disable|enable|printing|preview(?:\/stop)?)$/);
+  const match = pathname.match(/^\/api\/admin\/projects\/([a-f0-9-]+)\/(messages|zip|fork|clear-uploads|rename|delete|disable|enable|printing|preview(?:\/stop)?)$/);
   if (match) {
     const [, id, action] = match;
     const data = method === 'POST' ? await body(req) : null;
     const project = getAnyProject.get(id);
     if (!project) throw new HttpError(404, '项目不存在。');
+    if (method === 'POST' && action === 'fork') {
+      return json(res, 201, await forkProject(project, data.accountId, data.name, () => session(req)?.hash === user.hash));
+    }
+    if (method === 'POST' && action === 'clear-uploads') {
+      confirmDeletion(data);
+      if (session(req)?.hash !== user.hash) throw new HttpError(401, '请重新登录。');
+      const chat = getProjectChat.get(id);
+      if (chat && snapshot(chat.id).active) throw new HttpError(409, '请先等待项目任务结束。');
+      stopPreview(id);
+      clearUploads(project);
+      notifyProject(project, false, true);
+      return json(res, 200, {});
+    }
     if (action.startsWith('preview')) return previewRequest(project, action, method, res, data, origin);
     if (method === 'POST' && action === 'printing') {
       if (typeof data.enabled !== 'boolean') throw new HttpError(400, '请选择是否开启打印。');
@@ -341,6 +359,15 @@ async function serveAdmin(req, res, pathname, method, origin, user) {
   throw new HttpError(404, '找不到该页面。');
 }
 
+function workspaceOwner(user, params) {
+  const account = params.get('account');
+  if (account === null || account === user.id || account === user.name) return user;
+  if (user.role !== 'admin') throw new HttpError(403, '只能进入自己的项目工作台。');
+  const owner = db.prepare('SELECT id, name FROM users WHERE id = ? OR name = ?').get(account, account);
+  if (!owner) throw new HttpError(404, '账号不存在。');
+  return owner;
+}
+
 async function serve(req, res, origins) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Content-Security-Policy', styles);
@@ -361,11 +388,26 @@ async function serve(req, res, origins) {
     }
     const user = session(req);
     if (method === 'GET' && assets.has(pathname)) {
-      if (pathname === '/admin' && user?.role !== 'admin') return res.writeHead(303, { Location: '/' }).end();
+      const redirect = Location => res.writeHead(303, { Location }).end();
+      if (pathname === '/' && user) return redirect(user.role === 'admin' ? '/admin' : '/workspace');
+      if (pathname === '/admin' && user?.role !== 'admin') return redirect('/');
+      if (pathname === '/workspace') {
+        if (!user) return redirect('/');
+        try { workspaceOwner(user, searchParams); }
+        catch (error) {
+          if (!(error instanceof HttpError)) throw error;
+          res.writeHead(error.status, { 'Content-Type': 'text/html; charset=utf-8' });
+          return res.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>无法进入工作台</title>' +
+            '<p>' + error.message + '</p><a href="/workspace">返回自己的工作台</a></html>');
+        }
+        if (searchParams.has('project')) {
+          searchParams.delete('project');
+          return redirect('/workspace' + (searchParams.size ? '?' + searchParams : ''));
+        }
+      }
       if (pathname === '/admin.js' && user?.role !== 'admin') {
         throw new HttpError(404, '找不到该页面。');
       }
-      if (pathname === '/' && user?.role === 'admin') return res.writeHead(303, { Location: '/admin' }).end();
       const asset = assets.get(pathname);
       res.writeHead(200, { 'Content-Type': `${asset.type}; charset=utf-8` });
       return res.end(asset.data);
@@ -401,8 +443,8 @@ async function serve(req, res, origins) {
       if (user.role !== 'admin') throw new HttpError(403, '需要管理员权限。');
       return await serveAdmin(req, res, pathname, method, origin, user);
     }
-    if (user.role !== 'student') throw new HttpError(403, '请在管理页面操作。');
     if (method === 'POST' && pathname === '/api/account/delete') {
+      if (user.role !== 'student') throw new HttpError(403, '管理员不能注销账号。');
       const data = await body(req);
       confirmDeletion(data);
       if (pendingAuth >= 8) throw new HttpError(429, '验证请求较多，请稍后重试。');
@@ -416,21 +458,29 @@ async function serve(req, res, origins) {
     if (method === 'GET' && pathname === '/api/settings/events') return eventStream(req, res, user, null);
     if (method === 'POST' && pathname === '/api/settings') throw new HttpError(403, '需要管理员权限。');
     if (pathname === '/api/projects') {
+      const owner = workspaceOwner(user, searchParams);
       if (method === 'GET') {
-        const projects = listProjects.all(user.id).map(projectInfo);
-        return json(res, 200, { projects, agents: agentList(), defaultAgent: currentAgent() });
+        const projects = listProjects.all(owner.id).map(projectInfo);
+        return json(res, 200, { owner: owner.name, projects, agents: agentList(), defaultAgent: currentAgent() });
       }
-      return json(res, 201, createProject(user.id, (await body(req)).name));
+      const { name } = await body(req);
+      if (session(req)?.hash !== user.hash) throw new HttpError(401, '请重新登录。');
+      return json(res, 201, createProject(workspaceAccount(owner.id).id, name));
     }
-    const projectMatch = pathname.match(/^\/api\/projects\/([a-f0-9-]+)\/(events|turn|stop|rename|delete|zip|print|answers(?:\/([a-f0-9-]+))|files|file|preview(?:\/stop)?|uploads(?:\/([a-f0-9-]+))?)$/);
+    const projectMatch = pathname.match(/^\/api\/projects\/([a-f0-9-]+)\/(events|turn|stop|fork|rename|delete|zip|print|answers(?:\/([a-f0-9-]+))|files|file|preview(?:\/stop)?|uploads(?:\/([a-f0-9-]+))?)$/);
     if (projectMatch) {
       const [, id, action, questionId, uploadId] = projectMatch;
-      const project = getProject.get(id, user.id);
+      const project = user.role === 'admin' ? getAnyProject.get(id) : getProject.get(id, user.id);
       if (!project) throw new HttpError(404, '项目不存在。');
       enabledProject(id);
+      if (method === 'POST' && action === 'fork') {
+        const data = await body(req);
+        if (data.accountId !== undefined && data.accountId !== project.user_id) throw new HttpError(403, '只能复制到原账号。');
+        return json(res, 201, await forkProject(project, project.user_id, data.name, () => session(req)?.hash === user.hash));
+      }
       if (action === 'print') {
         if (method === 'GET') {
-          return json(res, 200, { name: requirePrinting(project).name, printer });
+          return json(res, 200, { name: requirePrinting(project).name, owner: user.role === 'admin' ? workspaceAccount(project.user_id).name : null, printer });
         }
         if (method !== 'POST') throw new HttpError(405, '请求方式无效。');
         const data = await body(req);

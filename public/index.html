@@ -36,7 +36,7 @@
         <button id="preview-settings" type="button" class="text-button">预览设置</button>
         <a id="print-project-link" class="text-button" target="_blank" rel="noopener" hidden>教室打印</a>
       </div>
-      <div class="account"><span id="avatar" class="avatar" aria-hidden="true"></span><span id="username"></span><button id="open-account" type="button" class="text-button">账号</button><button id="logout" type="button" class="text-button">退出</button></div>
+      <div class="account"><span id="avatar" class="avatar" aria-hidden="true"></span><span id="username"></span><a id="admin-return" href="/admin" class="text-button" hidden>返回管理</a><button id="open-account" type="button" class="text-button">账号</button><button id="logout" type="button" class="text-button">退出</button></div>
     </aside>
 
     <section class="main-panel" aria-label="工作区">
@@ -133,6 +133,7 @@
       <label>项目名称<input name="name" required maxlength="60"></label>
       <p id="project-manage-error" class="error" role="alert"></p>
       <div class="dialog-actions">
+        <button id="copy-project" class="secondary" type="button">复制项目</button>
         <button id="delete-project" class="danger" type="button">删除</button>
         <a id="download-project" class="secondary">下载 ZIP</a>
         <button class="primary" type="submit">重命名</button>
@@ -142,7 +143,8 @@
   </dialog>
   <dialog id="project-dialog">
     <form id="project-form">
-      <h2>创建项目</h2>
+      <h2 id="project-dialog-title">创建项目</h2>
+      <p id="copy-description" class="muted" hidden>复制项目文件、上传资料和预览设置，不含聊天记录。</p>
       <label>项目名称<input name="name" required maxlength="60" autofocus></label>
       <p id="project-error" class="error" role="alert"></p>
       <div class="dialog-actions"><button id="cancel-project" type="button" class="secondary">取消</button><button class="primary" type="submit">创建</button></div>

@@ -118,6 +118,8 @@ function item(label, selected, action, feedback) {
 
 async function loadAccounts(select = state.account?.id) {
   const { accounts } = await api('admin/accounts');
+  actionForm.elements.account.replaceChildren(...accounts.map(account =>
+    new Option(account.name + (account.role === 'admin' ? '（管理员）' : ''), account.id)));
   byId('admin-accounts').replaceChildren(...accounts.map(account =>
     item(account.name + ' · ' + account.projects + ' 个项目', account.id === select, () => loadAccounts(account.id), 'admin-account-list-feedback')));
   if (!accounts.length) byId('admin-accounts').append(node('p', '暂无普通账号。', 'nav-hint'));
@@ -139,6 +141,8 @@ async function loadAccounts(select = state.account?.id) {
   renderProject();
   byId('account-detail').hidden = false;
   byId('account-name').textContent = account.name;
+  byId('account-workspace').href = account.role === 'admin' ? '/workspace' : '/workspace?account=' + account.id;
+  byId('rename-account').parentElement.hidden = account.role === 'admin';
   byId('admin-projects').replaceChildren();
   await loadProjects(account, keep);
 }
@@ -203,6 +207,9 @@ function renderProject() {
   byId('admin-project-disabled').hidden = !disabled;
   byId('admin-project-disabled').textContent = disabled ? '已禁用　原因：' + project.disabledReason : '';
   byId('admin-zip').href = '/api/' + projectPath(project.id) + '/zip';
+  byId('admin-fork').hidden = disabled;
+  byId('admin-print').hidden = disabled || !project.printEnabled;
+  byId('admin-print').href = '/print?project=' + project.id;
   byId('admin-disable').hidden = disabled;
   byId('admin-enable').hidden = !disabled;
   const printPermission = byId('admin-print-permission');
@@ -390,10 +397,12 @@ async function previewAction(id, action, data, feedback, onError = error => repo
   }
 }
 
-function openAction({ title, context, label, value = '', maxLength = 500, required = false, destructive = false, feedback, success, submit }) {
+function openAction({ title, context, label, fork = false, value = '', maxLength = 500, required = false, destructive = false, feedback, success, submit }) {
   state.action = { title, destructive, feedback, success, submit };
   notice(feedback);
   actionForm.reset();
+  byId('fork-target').hidden = !fork;
+  if (fork) actionForm.elements.account.value = state.account.id;
   actionSubmit.hidden = false;
   actionSubmit.disabled = false;
   actionSubmit.textContent = destructive ? '继续' : '确认';
@@ -518,6 +527,17 @@ function projectAction(action) {
   const project = state.project;
   if (!project) return;
   const context = '项目：' + project.name;
+  if (action === 'fork') return openAction({
+    title: 'Fork 复制项目', context: context + '。复制文件、上传资料和预览设置，不含聊天记录。', fork: true,
+    label: '新项目名称', value: project.name.slice(0, 55) + ' 副本', maxLength: 60, required: true,
+    feedback: 'admin-project-feedback', success: '已复制到目标账号。',
+    submit: name => api(projectPath(project.id) + '/fork', { name, accountId: actionForm.elements.account.value })
+  });
+  if (action === 'clear-uploads') return openAction({
+    title: '删除上传的文件', context: context + '。将停止预览并永久删除整个上传目录及全部附件，保留其他项目文件和聊天记录。',
+    destructive: true, feedback: 'admin-project-feedback', success: '已删除上传目录和附件。',
+    submit: () => api(projectPath(project.id) + '/clear-uploads', { confirm: true, confirmAgain: true })
+  });
   if (action === 'rename') return openAction({
     title: '重命名项目', context, label: '新项目名称', value: project.name, maxLength: 60, required: true,
     feedback: 'admin-project-feedback', success: '项目已重命名。',
@@ -542,7 +562,7 @@ function projectAction(action) {
 for (const [id, action] of [['rename-account', 'rename'], ['delete-account', 'delete']]) {
   byId(id).addEventListener('click', () => accountAction(action));
 }
-for (const [id, action] of [['admin-rename-project', 'rename'], ['admin-disable', 'disable'], ['admin-enable', 'enable'], ['admin-delete-project', 'delete']]) {
+for (const [id, action] of [['admin-fork', 'fork'], ['admin-clear-uploads', 'clear-uploads'], ['admin-rename-project', 'rename'], ['admin-disable', 'disable'], ['admin-enable', 'enable'], ['admin-delete-project', 'delete']]) {
   byId(id).addEventListener('click', () => projectAction(action));
 }
 
