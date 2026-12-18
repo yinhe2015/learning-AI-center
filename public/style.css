@@ -227,3 +227,7 @@ dialog select { display: block; width: 100%; margin-top: .3rem; border: 1px soli
 @media (max-width: 420px) {
   .admin-tabs > button { flex: 1; padding-inline: .2rem; font-size: .875rem; }
 }
+
+.workspace-entry { margin-bottom: .85rem; }
+#admin-return { white-space: nowrap; text-decoration: none; color: var(--accent); }
+#admin-action-context { overflow-wrap: anywhere; margin-bottom: .6rem; }

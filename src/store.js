@@ -60,6 +60,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS attachments_project ON attachments(project_id);
 `);
 
+// Forks get independent attachment IDs while keeping paths used by project files.
+if (!db.prepare('PRAGMA table_info(attachments)').all().some(column => column.name === 'folder_id')) {
+  db.exec('ALTER TABLE attachments ADD COLUMN folder_id TEXT');
+}
+
 const userColumns = db.prepare('PRAGMA table_info(users)').all().map(column => column.name);
 if (!userColumns.includes('role')) {
   db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'student'");
@@ -191,6 +196,12 @@ export async function verifyPassword(id, password, role = 'student') {
   return user;
 }
 
+export function workspaceAccount(id) {
+  const account = typeof id === 'string' && db.prepare('SELECT id, name FROM users WHERE id = ?').get(id);
+  if (!account) throw new HttpError(404, '账号不存在。');
+  return account;
+}
+
 export function studentAccount(id) {
   const user = db.prepare("SELECT id, name FROM users WHERE id = ? AND role = 'student'").get(id);
   if (!user) throw new HttpError(404, '账号不存在。');
@@ -313,7 +324,7 @@ export function createProject(userId, name) {
   return projectInfo({ id, name });
 }
 
-function projectName(value) {
+export function projectName(value) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 60 || /[\x00-\x1f\x7f]/.test(value)) {
     throw new HttpError(400, '请输入 1–60 个字符的项目名称。');
   }
@@ -402,5 +413,11 @@ export function deleteAccount(id, { allowDisabled = false } = {}) {
       db.prepare('DELETE FROM user_settings WHERE user_id = ?').run(id);
     }
     db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  });
+}
+
+export function clearUploads(project) {
+  removeWithFiles(join(projectPath(project), uploadFolder), [], () => {
+    db.prepare('DELETE FROM attachments WHERE project_id = ?').run(project.id);
   });
 }

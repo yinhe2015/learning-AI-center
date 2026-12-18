@@ -104,8 +104,14 @@ function showAuth() {
   resetConversation();
 }
 
+const query = new URLSearchParams(location.search);
+const adminWorkspace = location.pathname === '/workspace';
+const projectsPath = adminWorkspace ? '/projects?account=' + encodeURIComponent(query.get('account') || '') : '/projects';
+
 async function openWorkspace(user) {
-  if (user.role === 'admin') { location.replace('/admin'); return; }
+  if (user.role === 'admin' && !adminWorkspace) { location.replace('/admin'); return; }
+  byId('admin-return').hidden = !adminWorkspace;
+  byId('open-account').hidden = adminWorkspace;
   state.user = user;
   byId('username').textContent = user.name;
   byId('avatar').textContent = user.name[0].toUpperCase();
@@ -123,14 +129,20 @@ async function openWorkspace(user) {
     renderConversation();
   };
   let last;
-  try { last = sessionStorage.getItem('project:' + user.name); } catch {}
+  if (adminWorkspace) last = query.get('project');
+  else try { last = sessionStorage.getItem('project:' + user.name); } catch {}
   chooseProject(state.projects.find(project => project.id === last) || state.projects[0]);
 }
 
 async function loadProjects() {
   const user = state.user;
-  const { projects, agents, defaultAgent } = await api('/projects');
+  const { owner, projects, agents, defaultAgent } = await api(projectsPath);
   if (state.user !== user) return;
+  if (adminWorkspace) {
+    byId('username').textContent = owner;
+    byId('avatar').textContent = owner[0].toUpperCase();
+    document.title = owner + ' · 管理员工作台';
+  }
   state.projects = projects;
   state.agents = agents;
   state.defaultAgent = defaultAgent;
@@ -183,7 +195,12 @@ function chooseProject(project) {
   resetConversation();
   renderLists();
   if (!project) return;
-  try { sessionStorage.setItem('project:' + user.name, project.id); } catch {}
+  if (adminWorkspace) {
+    query.set('project', project.id);
+    history.replaceState(null, '', '/workspace?' + query);
+  } else {
+    try { sessionStorage.setItem('project:' + user.name, project.id); } catch {}
+  }
   if (project.disabledReason) return;
   const stream = new EventSource('/api/projects/' + project.id + '/events');
   state.stream = stream;
@@ -196,6 +213,12 @@ function chooseProject(project) {
     if (state.stream !== stream) return;
     const updated = JSON.parse(event.data);
     if (!updated.deleted && !updated.disabledReason) {
+      if (updated.uploadsCleared) {
+        state.attachments = [];
+        renderAttachments();
+        resetFiles();
+        renderConversation();
+      }
       Object.assign(project, updated);
       renderLists();
       return;
@@ -360,9 +383,21 @@ function showChatError(error) {
   byId('chat-error').textContent = error.message;
 }
 
-function newProject() {
+byId('copy-project').addEventListener('click', () => {
+  if (!state.project) return;
+  manageDialog.close();
+  newProject(state.project);
+});
+
+function newProject(source = null) {
+  const copy = Boolean(source);
+  projectForm.dataset.source = copy ? source.id : '';
+  byId('project-dialog-title').textContent = copy ? '复制项目' : '创建项目';
+  byId('copy-description').hidden = !copy;
+  projectForm.querySelector('button[type=submit]').textContent = copy ? '复制' : '创建';
   byId('project-error').textContent = '';
   projectForm.reset();
+  if (copy) projectForm.elements.name.value = source.name.slice(0, 55) + ' 副本';
   projectDialog.showModal();
 }
 
@@ -609,7 +644,7 @@ byId('logout').addEventListener('click', async () => {
   }
   catch (error) { showChatError(error); }
 });
-byId('new-project').addEventListener('click', newProject);
+byId('new-project').addEventListener('click', () => newProject());
 function showPreviewSettings() {
   const project = state.project;
   if (!project || project.disabledReason || previewDialog.open) return;
@@ -772,7 +807,7 @@ byId('refresh-project-status').addEventListener('click', async () => {
     if (state.project === project) chooseProject(state.projects.find(item => item.id === project.id));
   } catch (error) { showChatError(error); }
 });
-byId('empty-action').addEventListener('click', newProject);
+byId('empty-action').addEventListener('click', () => newProject());
 byId('cancel-project').addEventListener('click', () => projectDialog.close());
 projectForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -780,7 +815,8 @@ projectForm.addEventListener('submit', async event => {
   button.disabled = true;
   byId('project-error').textContent = '';
   try {
-    const project = await api('/projects', { name: projectForm.elements.name.value });
+    const source = projectForm.dataset.source;
+    const project = await api(source ? '/projects/' + source + '/fork' : projectsPath, { name: projectForm.elements.name.value });
     projectDialog.close();
     await loadProjects();
     chooseProject(state.projects.find(candidate => candidate.id === project.id) || project);
